@@ -1,0 +1,149 @@
+{
+  "document": {
+    "schema": "banjiang-assembly.v1",
+    "name": "花卉礼盒示例",
+    "width": 1800,
+    "height": 1800,
+    "widthMm": 150,
+    "heightMm": 150,
+    "ppi": 304.8,
+    "background": "#123f38",
+    "layers": [
+      {
+        "id": "spring",
+        "name": "左上花枝",
+        "kind": "image",
+        "role": "artwork",
+        "visible": true,
+        "x": 0,
+        "y": 0,
+        "width": 1800,
+        "height": 1260,
+        "fit": "box",
+        "assetId": "spring"
+      },
+      {
+        "id": "autumn",
+        "name": "右下花枝",
+        "kind": "image",
+        "role": "artwork",
+        "visible": true,
+        "x": 0,
+        "y": 540,
+        "width": 1800,
+        "height": 1260,
+        "fit": "box",
+        "assetId": "autumn"
+      },
+      {
+        "id": "left",
+        "name": "左金线",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 531,
+        "y": 621,
+        "width": 228,
+        "height": 3,
+        "shape": "rect",
+        "fill": "#ffbe50"
+      },
+      {
+        "id": "right",
+        "name": "右金线",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 1041,
+        "y": 621,
+        "width": 228,
+        "height": 3,
+        "shape": "rect",
+        "fill": "#ffbe50"
+      },
+      {
+        "id": "pollen",
+        "name": "花心",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 878,
+        "y": 600,
+        "width": 45,
+        "height": 45,
+        "shape": "ellipse",
+        "fill": "#ffbe50"
+      },
+      {
+        "id": "left-seed",
+        "name": "左花籽",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 819,
+        "y": 615,
+        "width": 15,
+        "height": 15,
+        "shape": "ellipse",
+        "fill": "#ffbe50"
+      },
+      {
+        "id": "right-seed",
+        "name": "右花籽",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 966,
+        "y": 615,
+        "width": 15,
+        "height": 15,
+        "shape": "ellipse",
+        "fill": "#ffbe50"
+      },
+      {
+        "id": "title",
+        "name": "礼盒名称",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 417,
+        "y": 968,
+        "width": 1013,
+        "height": 265,
+        "text": "春日花礼",
+        "font": "SourceHanSerifSC-Bold",
+        "size": 221,
+        "color": "#fff2d1",
+        "tracking": 120
+      },
+      {
+        "id": "english",
+        "name": "英文副题",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 576,
+        "y": 1145,
+        "width": 815,
+        "height": 70,
+        "text": "SPRING BLOOM",
+        "font": "SourceHanSerifSC-SemiBold",
+        "size": 59,
+        "color": "#ffbe50",
+        "tracking": 264
+      }
+    ]
+  },
+  "assets": [
+    {
+      "id": "spring",
+      "file": "spring.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    },
+    {
+      "id": "autumn",
+      "file": "autumn.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+
+ diagOutcome='PASS';diagMark('CORE_BUILD_COMPLETED');
+}catch(diagCaught){diagOutcome='FAIL';diagError=String(diagCaught);diagMark('BUILD_EXCEPTION:'+diagError);throw diagCaught;}
+finally{try{diagCleanup();}finally{if(diagPrefsRead){app.preferences.rulerUnits=buildOldUnits;app.displayDialogs=buildOldDialogs;}var prefsOK=!diagPrefsRead||(String(app.preferences.rulerUnits)===String(buildOldUnits)&&String(app.displayDialogs)===String(buildOldDialogs));diagMark('PREFERENCES_RESTORED:'+prefsOK);var after=diagSnapshot();var same=diagEncode(after)===diagEncode(diagPrior);var receipt={status:diagOutcome,error:diagError,before:diagPrior,after:after,documentStateEqual:same,preferencesRestored:prefsOK,reopen:diagReopen,ownedRemaining:diagOwned.length};diagWriteReceipt(receipt);diagMark('FINAL_DOCUMENT_STATE_RECORDED:'+same);if(!same||!prefsOK)throw Error('DOCUMENT_STATE_OR_PREFERENCES_NOT_RESTORED');}}

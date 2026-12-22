@@ -1,0 +1,201 @@
+{
+  "document": {
+    "schema": "banjiang-assembly.v1",
+    "name": "卷纸改稿示例",
+    "width": 2400,
+    "height": 1200,
+    "widthMm": 200,
+    "heightMm": 100,
+    "ppi": 304.8,
+    "background": "#fff8e8",
+    "layers": [
+      {
+        "id": "sky",
+        "name": "天蓝圆底",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 1225,
+        "y": 89,
+        "width": 988,
+        "height": 988,
+        "shape": "ellipse",
+        "fill": "#bce1f7"
+      },
+      {
+        "id": "clouds",
+        "name": "云与星光",
+        "kind": "image",
+        "role": "artwork",
+        "visible": true,
+        "x": 1085,
+        "y": 109,
+        "width": 1223,
+        "height": 667,
+        "fit": "box",
+        "assetId": "clouds"
+      },
+      {
+        "id": "surf",
+        "name": "双层水纹",
+        "kind": "image",
+        "role": "artwork",
+        "visible": true,
+        "x": 0,
+        "y": 915,
+        "width": 2400,
+        "height": 285,
+        "fit": "box",
+        "assetId": "surf"
+      },
+      {
+        "id": "roll",
+        "name": "卷纸与纸带",
+        "kind": "image",
+        "role": "product",
+        "visible": true,
+        "x": 1047,
+        "y": 309,
+        "width": 1236,
+        "height": 768,
+        "fit": "box",
+        "assetId": "roll"
+      },
+      {
+        "id": "bird",
+        "name": "橘色小鸟",
+        "kind": "image",
+        "role": "artwork",
+        "visible": true,
+        "x": 1561,
+        "y": 79,
+        "width": 344,
+        "height": 288,
+        "fit": "box",
+        "assetId": "bird"
+      },
+      {
+        "id": "dot",
+        "name": "强调圆点",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 165,
+        "y": 277,
+        "width": 33,
+        "height": 33,
+        "shape": "ellipse",
+        "fill": "#ed572e"
+      },
+      {
+        "id": "english",
+        "name": "英文品类",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 232,
+        "y": 309,
+        "width": 772,
+        "height": 58,
+        "text": "BATH TISSUE",
+        "font": "SourceHanSansSC-Bold",
+        "size": 48,
+        "color": "#164baf",
+        "tracking": 185
+      },
+      {
+        "id": "title",
+        "name": "产品名称",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 147,
+        "y": 572,
+        "width": 904,
+        "height": 248,
+        "text": "绵柔卷纸",
+        "font": "SourceHanSansSC-Heavy",
+        "size": 207,
+        "color": "#0b336f"
+      },
+      {
+        "id": "line",
+        "name": "规格分隔线",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 164,
+        "y": 653,
+        "width": 805,
+        "height": 5,
+        "shape": "rect",
+        "fill": "#164baf"
+      },
+      {
+        "id": "spec",
+        "name": "层数",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 159,
+        "y": 813,
+        "width": 293,
+        "height": 125,
+        "text": "3 层",
+        "font": "SourceHanSansSC-Bold",
+        "size": 104,
+        "color": "#ed572e"
+      },
+      {
+        "id": "divider",
+        "name": "规格分栏",
+        "kind": "shape",
+        "role": "shape",
+        "visible": true,
+        "x": 397,
+        "y": 731,
+        "width": 4,
+        "height": 89,
+        "shape": "rect",
+        "fill": "#164baf"
+      },
+      {
+        "id": "pack",
+        "name": "包装数量",
+        "kind": "text",
+        "role": "text",
+        "visible": true,
+        "x": 469,
+        "y": 813,
+        "width": 507,
+        "height": 125,
+        "text": "12 卷装",
+        "font": "SourceHanSansSC-Bold",
+        "size": 104,
+        "color": "#0b336f"
+      }
+    ]
+  },
+  "assets": [
+    {
+      "id": "clouds",
+      "file": "clouds.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    },
+    {
+      "id": "surf",
+      "file": "surf.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    },
+    {
+      "id": "roll",
+      "file": "roll.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    },
+    {
+      "id": "bird",
+      "file": "bird.png",
+      "source": "本地绘制 · scripts/make_demo.mjs"
+    }
+  ]
+}

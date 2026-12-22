@@ -1,0 +1,212 @@
+// Offline browser tests with synthetic examples and mock desktop IPC.
+import {createRequire} from 'node:module'
+import {resolve,dirname,join} from 'node:path'
+import {fileURLToPath} from 'node:url'
+import {mkdirSync} from 'node:fs'
+import assert from 'node:assert/strict'
+
+const require=createRequire(new URL('../app/package.json', import.meta.url))
+const {createServer}=await import(require.resolve('vite'))
+const {chromium}=require('playwright-core')
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..')
+const out=join(root,'work/pilot/replay')
+mkdirSync(out,{recursive:true})
+const source=join(root,'app/pilot')
+const server=await createServer({root:source,configFile:join(source,'vite.config.ts'),logLevel:'error',server:{port:0,host:'127.0.0.1',fs:{allow:[resolve(root,'app')]}}})
+await server.listen()
+let browser
+try {
+ browser=await chromium.launch({channel:'chrome',headless:true})
+ const page=await browser.newPage({viewport:{width:1480,height:940}})
+ page.setDefaultTimeout(45000)
+ const errors=[]
+ page.on('pageerror',e=>errors.push(e.message))
+ page.on('console',msg=>{if(msg.type()==='error')console.error(msg.text().slice(0,300))})
+ await page.addInitScript(()=>{window.__exports=[]})
+ const url='http://127.0.0.1:'+server.httpServer.address().port
+ await page.route('**/*',route=>{
+   const u=new URL(route.request().url())
+   if(u.origin!==url)return route.abort()
+   return route.continue()
+ })
+ await page.goto(url)
+ const click=name=>page.getByRole('button',{name,exact:true}).click()
+ await click('卷纸改稿示例')
+ await page.locator('.layers>div').first().waitFor()
+ await page.getByText('方向稿',{exact:true}).waitFor()
+ await page.screenshot({path:join(out,'工作台.png')})
+ await click('下一步 · 印前与导出')
+ await click('导出分层 PSD')
+ await page.waitForFunction(()=>window.__exports?.length>=5)
+ assert.deepEqual(await page.evaluate(()=>window.__exports.map(x=>x.filename)),['design.psd','input.png','project.banjiang.json','preflight.json','geometry.svg'])
+ const stats=()=>page.evaluate(()=>{
+   const psd=window.__exports[0].bytes
+   const audit=JSON.parse(new TextDecoder().decode(window.__exports[3].bytes))
+   return [String.fromCharCode(...psd.slice(0,4)),audit.productionApproved,audit.export.expected.editableTextLayerCount]
+ })
+ assert.deepEqual(await stats(),['8BPS',false,4])
+ await click('新建')
+ await page.evaluate(()=>{window.__exports=[]})
+ await click('花卉礼盒示例')
+ await page.getByText('方向稿',{exact:true}).waitFor()
+ await page.locator('.layers>div').first().waitFor()
+ await page.screenshot({path:join(out,'花卉礼盒.png')})
+ await click('下一步 · 印前与导出')
+ await click('导出分层 PSD')
+ await page.waitForFunction(()=>window.__exports?.length>=5)
+ assert.deepEqual(await stats(),['8BPS',false,2])
+ await click('新建')
+ const input=page.getByLabel('导入已有方向稿')
+ await input.setInputFiles(join(root,'app/public/assembly-demo/reference.png'))
+ await page.getByText('框选遮挡敏感信息').waitFor()
+ await page.getByRole('checkbox',{name:/脱敏/}).check()
+ await page.getByLabel('图像引擎').selectOption('gemini')
+ assert.equal(await page.getByRole('checkbox',{name:/脱敏/}).isChecked(),false)
+ await click('框选遮挡敏感信息')
+ const c=await page.locator('canvas').boundingBox()
+ await page.mouse.move(c.x+c.width*.22,c.y+c.height*.22)
+ await page.mouse.down();await page.mouse.move(c.x+c.width*.86,c.y+c.height*.82);await page.mouse.up()
+ await page.getByText(/已覆盖选区/).waitFor()
+ assert.equal(await page.locator('canvas').evaluate(e=>[...e.getContext('2d').getImageData(e.width/2,e.height/2,1,1).data].join()),'255,255,255,255')
+ console.log('PASS 真实页面示例、五文件导出、换引擎清确认、框选遮挡')
+ await page.locator('summary').click()
+ await click('开稿')
+ await page.getByPlaceholder('BJ-12位小写哈希').fill('BJ-0123456789ab')
+ await page.getByPlaceholder('订单 O-001').fill('O-001')
+ await page.getByPlaceholder('回执 R-001').fill('R-001')
+ await page.locator('.timer select').selectOption('rework')
+ await page.waitForFunction(()=>parseFloat(document.querySelector('summary').textContent.split('·')[1])>=.02)
+ await click('暂停');await click('导出工时')
+ const timer=await page.evaluate(()=>new TextDecoder().decode(window.__exports.at(-1).bytes).split('\n')[1].split(','))
+ assert.ok(timer.length===11&&timer[4]===''&&+timer[5]>0&&timer[9]==='rework')
+ console.log('PASS 匿名计时，缺原工时保留空值')
+ const modules={}
+ // Import the same transformed sources that Vite serves to the running UI.
+ modules.assembly='/@fs'+encodeURI(join(root,'app/src/bj/assembly.ts'))
+ modules.imaging='/@fs'+encodeURI(join(root,'app/src/bj/imaging.ts'))
+ const tests=await page.evaluate(async({assembly,imaging})=>{
+   const A=await import(assembly),I=await import(imaging)
+   const C=await import('/compose.ts'),E=await import('/engine.ts'),O=await import('/output.ts')
+   const demo=await A.loadAssemblyDemo()
+   const legacy=await A.unpackAssemblyProject(await O.pack({...demo,direction:{phase:'brief',image:null,layoutReady:true,brief:''}}))
+   if(!legacy.document.layers.length||legacy.direction)throw Error('legacy save')
+   const aspect=[]
+   for(const [widthMm,heightMm] of [[200,100],[150,210]]){
+     const base=await E.proofScene({...demo,document:{...demo.document,widthMm,heightMm},direction:{brief:''}},demo.reference)
+     const padded=await E.padProof(base)
+     const d=padded.document
+     if(Math.abs(d.width*heightMm/d.height/widthMm-1)>.01)throw Error('pad')
+     const ready=O.layout300({...padded,document:{...d,layers:[{...A.blankAssembly().layers[1],x:100,y:100}]},direction:{...padded.direction,layoutReady:true,phase:'approved'}})
+     if(ready.document.ppi!==300||ready.document.width!==Math.round(widthMm*300/25.4))throw Error('density')
+     if(widthMm===200){
+       const result=await O.makeOutput(ready,O.blankPrint)
+       const reloaded=await A.unpackAssemblyProject(new TextDecoder().decode(result.bundle['project.banjiang.json']))
+       if(reloaded.document.ppi!==300||result.expected.editableTextLayerCount!==1)throw Error('300 PPI project')
+     }
+     aspect.push([ready.document.width,ready.document.height])
+   }
+   const D={...A.blankAssembly(),width:100,height:100}
+   D.layers=['background','artwork'].map((role,i)=>({id:'f'+i,name:'n',visible:true,kind:'image',role,x:0,y:0,width:100,height:100}))
+   const scene={document:D,assets:{}}
+   const parts=C.group(D).map(x=>({...x,width:103,height:100,imagePath:x.id}))
+   const result={width:103,height:100,aspectDiffPct:3,elapsedSeconds:1,layers:parts}
+   const read=async id=>{
+     const img=I.createImg(103,100)
+     for(let i=0;i<10300;i++)img.data[4*i+3]=id==='part-0'||i%103>54?255:0
+     return I.imgToBlob(img)
+   }
+   const cand=await C.assemble(scene,result,read)
+   if(scene.document.layers[0].assetId||Object.values(cand.assets).some(x=>x.image.width!==100))throw Error('shared coordinates')
+   let rejected=0
+   for(const x of [{...result,aspectDiffPct:300},{...result,layers:parts.slice(1)},{...result,width:104,aspectDiffPct:4},{...result,layers:[...parts].reverse()}]){
+     try{await C.assemble(scene,x,read)}catch{rejected++}
+   }
+   try{await C.assemble(scene,result,()=>read('part-0'))}catch{rejected++}
+   if(rejected!==5)throw Error('failed negative fixtures')
+   return {aspect,rejected}
+ },modules)
+ console.log('PASS 旧工程重开、抽纸与瓶贴净尺寸、边界与异常',tests)
+ // Inject IPC replies in this separate test page only. Exercise late results,
+ // candidate acceptance, rejection and re-save without any live cloud traffic.
+ const ui=await browser.newPage({viewport:{width:1440,height:900}})
+ ui.setDefaultTimeout(45000)
+ await ui.route('**/*',route=>new URL(route.request().url()).origin===url?route.continue():route.abort())
+ await ui.addInitScript(()=>{
+   const img=(fg)=>{
+     const c=document.createElement('canvas');c.width=320;c.height=160
+     const g=c.getContext('2d');g.fillStyle=fg?'#df5533':'#eeeeee';g.fillRect(0,0,fg?130:320,160)
+     return new Promise(resolve=>c.toBlob(async b=>resolve(await b.arrayBuffer())))
+   }
+   window.__calls=[]
+   window.__TAURI_INTERNALS__={invoke:async(cmd,payload)=>{
+     window.__calls.push(cmd)
+     if(cmd==='plugin:app|identifier')return 'org.banjiang.studio'
+     if(cmd==='studio_engine_status')return {engine:payload.engine,configured:true,detail:'可用'}
+     if(cmd==='studio_save_temp_image')return 'ref.png'
+     if(cmd==='studio_read_image')return img(payload.path==='part-1')
+     if(cmd==='studio_cancel_image')return null
+     if(cmd==='studio_split_layers'){
+       if(payload.request.engine!=='gemini')throw Error('wrong provider')
+       if(window.__hold)await new Promise(res=>window.__release=res)
+       return {width:320,height:160,aspectDiffPct:0,elapsedSeconds:6,layers:payload.request.layers.map(l=>({...l,width:320,height:160,imagePath:l.id}))}
+     }
+     throw Error(cmd)
+   }}
+ })
+ await ui.goto(url)
+ await ui.evaluate(async()=>{
+   const E=await import('/engine.ts')
+   const document={width:4000,height:2500,layers:Array.from({length:6},(_,i)=>({kind:'image',visible:true,role:i?'artwork':'background'}))}
+   for(const mode of ['joint','parallel']){
+     try{await E.split({document},{},mode);throw Error('allowed large canvas')}
+     catch(e){if(!String(e).includes('内存安全'))throw e}
+   }
+   if(window.__calls.some(cmd=>cmd==='studio_split_layers'||cmd==='studio_save_temp_image'))throw Error('unexpected billable request')
+ })
+ const btn=name=>ui.getByRole('button',{name,exact:true})
+ await ui.getByLabel('图像引擎').selectOption('gemini')
+ const generate=btn('生成 2K 方向稿')
+ await ui.getByPlaceholder('品类、品牌、文案、风格与留白要求').fill('示例包装')
+ assert.equal(await generate.isDisabled(),true)
+ await ui.getByRole('checkbox',{name:/脱敏/}).check()
+ await ui.waitForFunction(()=>Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='生成 2K 方向稿'&&!b.disabled))
+ await ui.getByPlaceholder('品类、品牌、文案、风格与留白要求').fill('修改设计要求')
+ assert.equal(await generate.isDisabled(),true)
+ assert.equal(await ui.evaluate(()=>window.__calls.includes('studio_generate_image')),false)
+ console.log('PASS 修改需求后撤销上传确认，未请求生成')
+ const tiny=await ui.evaluate(()=>{const c=document.createElement('canvas');c.width=320;c.height=160;c.getContext('2d').fillRect(0,0,320,160);return c.toDataURL().split(',')[1]})
+ await ui.getByLabel('导入已有方向稿').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(tiny,'base64')})
+ await ui.getByLabel('导入图层规划 JSON').setInputFiles({name:'layout.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+  schema:'banjiang-assembly.v1',width:320,height:160,ppi:72,name:'mock',background:'#ffffff',layers:['background','artwork'].map((role,i)=>({id:'test-'+i,name:'asset-'+i,role,kind:'image',x:0,y:0,width:320,height:160,visible:true,sourceRule:'generate'}))
+ }))})
+ const confirm=()=>ui.getByRole('checkbox',{name:/脱敏/}).check()
+ await confirm()
+ await btn('联合拆层 · 2 层').click()
+ await btn('放弃候选').click()
+ assert.equal(await ui.getByText('待做',{exact:true}).count(),2)
+ await ui.evaluate(()=>window.__hold=true)
+ await confirm();await btn('并行拆层 · 2 次请求').click()
+ await ui.waitForFunction(()=>!!window.__release)
+ await btn('取消任务').click()
+ await ui.evaluate(()=>{window.__release();window.__hold=false})
+ await ui.getByText(/已停止等待/).waitFor()
+ assert.equal(await btn('确认采用').count(),0)
+ await confirm();await btn('联合拆层 · 2 层').click()
+ await btn('确认采用').waitFor()
+ await ui.getByLabel('asset-1 显隐').uncheck()
+ await btn('确认采用').click()
+ assert.equal(await ui.getByText('已载',{exact:true}).count(),2)
+ assert.equal(await ui.getByLabel('asset-1 显隐').isChecked(),true)
+ await btn('撤销').click()
+ assert.equal(await ui.getByText('待做',{exact:true}).count(),2)
+ await btn('下一步 · 印前与导出').click()
+ await ui.getByLabel('印厂 ICC').setInputFiles({name:'dummy.icc',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')})
+ await ui.getByTitle('dummy.icc').waitFor()
+ await ui.getByLabel('净宽 mm').fill('100')
+ await ui.getByLabel('净宽 mm').press('Enter')
+ await ui.getByTitle('dummy.icc').waitFor({state:'detached'})
+ await ui.close()
+ console.log('PASS 超预算时 0 拆层请求，修改净尺寸清空印前附件')
+ console.log('PASS 离线 IPC 替身复核候选、拒收、并发取消、迟到结果、显隐、采用与撤销')
+ assert.deepEqual(errors,[])
+}finally{await browser?.close();await server.close()}
