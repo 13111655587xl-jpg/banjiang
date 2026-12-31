@@ -126,6 +126,44 @@ try {
    return {aspect,rejected}
  },modules)
  console.log('PASS 旧工程重开、抽纸与瓶贴净尺寸、边界与异常',tests)
+ const overlap=await page.evaluate(async({assembly,imaging})=>{
+   const A=await import(assembly),I=await import(imaging),C=await import('/compose.ts')
+   const asset=async(id,x,y,w,h,edge=false)=>{
+     const img=I.createImg(100,100)
+     for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)
+       img.data.set([218,80,56,edge&&i===x?128:255],4*(j*100+i))
+     return A.makeAssemblyAsset(await I.imgToBlob(img),id,'fixture',id)
+   }
+   const layers=['band','square'].map(id=>({kind:'image',role:'artwork',id,name:id,assetId:id,
+     x:0,y:0,width:100,height:100,visible:true,fit:'box'}))
+   const document={...A.blankAssembly(),width:100,height:100,background:'#ffffff',layers}
+   const square=await asset('square',30,30,40,40)
+   const candidate=(band,front=square)=>({document,assets:{band,square:front},ids:['band','square'],note:''})
+   const checks=[]
+   for(const input of [
+     candidate(await asset('band',10,40,80,20)),
+     candidate(await asset('band',30,30,40,40)),
+     candidate(await asset('band',30,30,40,40,true),await asset('square',30,30,40,40,true))
+   ]){
+     const {scene,count}=await C.dedupe(input)
+     const saved=await A.unpackAssemblyProject(await A.packAssemblyProject(scene.document,scene.assets,null))
+     const matches=patch=>{
+       const pixels=src=>A.renderAssembly({...src.document,layers:src.document.layers.map(l=>
+         l.id==='square'?{...l,...patch}:l)},src.assets).preview.data
+       const before=pixels(input)
+       return pixels(saved).every((v,i)=>v===before[i])
+     }
+     if(!input.document.layers[0].visible||!saved.assets.band?.image.data.every((v,i)=>v===input.assets.band.image.data[i]))
+       throw Error('original layer changed')
+     checks.push({count,backVisible:saved.document.layers[0].visible,composite:matches({}),
+       hidden:matches({visible:false}),moved:matches({x:34})})
+   }
+   return checks
+ },modules)
+ const intact={count:0,backVisible:true,composite:true,hidden:true,moved:true}
+ // Only the complete opaque copy disappears when its front layer moves.
+ assert.deepEqual(overlap,[intact,{count:1600,backVisible:false,composite:true,hidden:false,moved:false},intact])
+ console.log('PASS 同色遮挡、完整副本、半透明边缘，重开后核对合成、隐藏和移动')
  // Inject IPC replies in this separate test page only. Exercise late results,
  // candidate acceptance, rejection and re-save without any live cloud traffic.
  const ui=await browser.newPage({viewport:{width:1440,height:900}})
@@ -143,7 +181,7 @@ try {
      if(cmd==='plugin:app|identifier')return 'org.banjiang.studio'
      if(cmd==='studio_engine_status')return {engine:payload.engine,configured:true,detail:'可用'}
      if(cmd==='studio_save_temp_image')return 'ref.png'
-     if(cmd==='studio_read_image')return img(payload.path==='part-1')
+     if(cmd==='studio_read_image')return img(payload.path!=='part-0')
      if(cmd==='studio_cancel_image')return null
      if(cmd==='studio_split_layers'){
        if(payload.request.engine!=='gemini')throw Error('wrong provider')
@@ -176,9 +214,10 @@ try {
  console.log('PASS 修改需求后撤销上传确认，未请求生成')
  const tiny=await ui.evaluate(()=>{const c=document.createElement('canvas');c.width=320;c.height=160;c.getContext('2d').fillRect(0,0,320,160);return c.toDataURL().split(',')[1]})
  await ui.getByLabel('导入已有方向稿').setInputFiles({name:'fixture.png',mimeType:'image/png',buffer:Buffer.from(tiny,'base64')})
- await ui.getByLabel('导入图层规划 JSON').setInputFiles({name:'layout.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
-  schema:'banjiang-assembly.v1',width:320,height:160,ppi:72,name:'mock',background:'#ffffff',layers:['background','artwork'].map((role,i)=>({id:'test-'+i,name:'asset-'+i,role,kind:'image',x:0,y:0,width:320,height:160,visible:true,sourceRule:'generate'}))
+ const layout=roles=>ui.getByLabel('导入图层规划 JSON').setInputFiles({name:'layout.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify({
+  schema:'banjiang-assembly.v1',width:320,height:160,ppi:72,name:'mock',background:'#ffffff',layers:roles.map((role,i)=>({id:'test-'+i,name:'asset-'+i,role,kind:'image',x:0,y:0,width:320,height:160,visible:true,sourceRule:'generate'}))
  }))})
+ await layout(['background','artwork'])
  const confirm=()=>ui.getByRole('checkbox',{name:/脱敏/}).check()
  await confirm()
  await btn('联合拆层 · 2 层').click()
@@ -199,6 +238,24 @@ try {
  assert.equal(await ui.getByLabel('asset-1 显隐').isChecked(),true)
  await btn('撤销').click()
  assert.equal(await ui.getByText('待做',{exact:true}).count(),2)
+ await ui.getByRole('button',{name:/定方向/}).click()
+ await layout(['background','artwork','artwork'])
+ await confirm();await btn('联合拆层 · 3 层').click()
+ const back=ui.getByLabel('asset-1 显隐')
+ await btn('后景去重').click()
+ assert.equal(await back.isChecked(),false)
+ await back.check()
+ assert.equal(await ui.getByText(/采用时将隐藏重复层/).count(),0)
+ await btn('后景去重').click()
+ await btn('还原候选').click()
+ assert.equal(await back.isChecked(),true)
+ await btn('后景去重').click()
+ await btn('确认采用').click()
+ assert.equal(await back.isChecked(),false)
+ await back.check()
+ assert.equal(await ui.getByText('已载',{exact:true}).count(),3)
+ await btn('撤销').click()
+ assert.equal(await back.isChecked(),false)
  await btn('下一步 · 印前与导出').click()
  await ui.getByLabel('印厂 ICC').setInputFiles({name:'dummy.icc',mimeType:'application/octet-stream',buffer:Buffer.from('fixture')})
  await ui.getByTitle('dummy.icc').waitFor()

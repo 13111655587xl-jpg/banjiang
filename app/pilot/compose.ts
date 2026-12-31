@@ -6,7 +6,7 @@ import {drawOrnament,ornament,type Motif} from './ornament'
 export type Scene = {document:Doc, assets:AssemblyAssets}
 export type SplitRow = {id:string,role:'background'|'foreground',imagePath:string,width:number,height:number}
 export type Split = {layers:SplitRow[],width:number,height:number,aspectDiffPct:number,elapsedSeconds:number}
-export type Candidate = Scene & {ids:string[], note:string}
+export type Candidate = Scene & {ids:string[], note:string, hiddenCopies?:string[]}
 export const uid = () => crypto.randomUUID()
 export const eligible = (l:Layer) => l.kind==='image' && l.visible && l.sourceRule!=='original' && !ornament(l)
 export async function decorate(scene:Scene,l:Layer,style:Motif,color:string):Promise<Scene>{
@@ -91,36 +91,44 @@ export function difference(scene:Scene,proof:Img,rendered?:Img){
   return n ? sum/n : null
 }
 
-// Reject a near-copy of another layer as an independent element. A real overlap
-// with different colours is normal. Only mask pixels covered by an opaque duplicate.
-export async function dedupe(scene:Candidate):Promise<{scene:Candidate,count:number}>{
-  let next:Scene=scene, count=0
-  const d=scene.document
-  const rows=d.layers.filter(l=>scene.ids.includes(l.id)&&l.role!=='background')
-  for(let i=0;i<rows.length-1;i++){
-    const back=rows[i], a=scene.assets[back.assetId!]
-    if(!a||back.x||back.y||back.width!==d.width||back.height!==d.height)continue
-    const img={...a.image,data:a.image.data.slice()}
-    let changed=0, left=0
-    for(let k=0;k<img.data.length;k+=4) if(img.data[k+3]) left++
-    for(const front of rows.slice(i+1)){
-      const f=scene.assets[front.assetId!]?.image
-      if(!f||front.x||front.y||front.width!==d.width||front.height!==d.height||
-        f.width!==img.width||f.height!==img.height) continue
-      for(let k=0;k<img.data.length;k+=4){
-        if(img.data[k+3]<128||f.data[k+3]!==255)continue
-        if([0,1,2].every(c=>Math.abs(img.data[k+c]-f.data[k+c])<=20)){
-          img.data[k+3]=0;changed++
-        }
-      }
-    }
-    if(changed&&changed<left){
-      count+=changed
-      const blob=await imgToBlob(img)
-      next=attach(next,back.id,await makeAssemblyAsset(blob,a.name,a.source+' · 后景去重蒙版'),true)
-    }else if(changed)throw Error('前后景几乎完全相同，请重做素材')
+// Two identical translucent edges still blend twice. Only a complete copy with
+// binary alpha can be hidden without changing the composite.
+function opaqueCopyPixels(a:Img,b:Img){
+  let count=0
+  for(let i=0;i<a.data.length;i+=4){
+    const alpha=a.data[i+3]
+    if(alpha!==b.data[i+3])return 0
+    if(!alpha)continue
+    if(alpha!==255||a.data[i]!==b.data[i]||a.data[i+1]!==b.data[i+1]||a.data[i+2]!==b.data[i+2])return 0
+    count++
   }
-  return {scene:{...scene,...next},count}
+  return count
+}
+
+export function dedupe(scene:Candidate):{scene:Candidate,count:number}{
+  const d=scene.document
+  // Compare normalized split layers only. A moved or resampled layer no
+  // longer has a one-to-one correspondence between source and canvas pixels.
+  const rows=d.layers.filter(l=>{
+    const img=scene.assets[l.assetId!]?.image
+    return scene.ids.includes(l.id)&&eligible(l)&&l.role!=='background'&&l.fit==='box'&&
+      !l.x&&!l.y&&l.width===d.width&&l.height===d.height&&img?.width===d.width&&img.height===d.height
+  })
+  const hiddenCopies=[...scene.hiddenCopies??[]]
+  let count=0
+  for(const [i,back] of rows.entries()){
+    for(const front of rows.slice(i+1)){
+      if(back.hue!==front.hue)continue
+      const pixels=opaqueCopyPixels(scene.assets[back.assetId!].image,scene.assets[front.assetId!].image)
+      if(!pixels)continue
+      hiddenCopies.push(back.id)
+      count+=pixels
+      break
+    }
+  }
+  if(!count)return {scene,count}
+  const layers=d.layers.map(l=>hiddenCopies.includes(l.id)?{...l,visible:false}:l)
+  return {scene:{...scene,hiddenCopies,document:{...d,layers}},count}
 }
 
 // Search translations and uniform scale on a bounded grid of samples. Score a
