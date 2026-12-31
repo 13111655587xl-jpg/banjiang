@@ -84,6 +84,30 @@ try {
  // Import the same transformed sources that Vite serves to the running UI.
  modules.assembly='/@fs'+encodeURI(join(root,'app/src/bj/assembly.ts'))
  modules.imaging='/@fs'+encodeURI(join(root,'app/src/bj/imaging.ts'))
+ const scores=await page.evaluate(async({assembly,imaging})=>{
+   const A=await import(assembly),I=await import(imaging),C=await import('/compose.ts')
+   const proof=I.createImg(100,100)
+   proof.data.fill(255)
+   const patch={id:'patch',name:'patch',visible:true,kind:'shape',role:'shape',shape:'rect',
+     x:20,y:20,width:20,height:20,fill:'#ff0000'}
+   const text={id:'text',name:'text',visible:true,kind:'text',role:'text',text:'A',
+     font:'SourceHanSansSC-Regular',size:10,color:'#111111',x:20,y:30,width:20,height:10}
+   const original={id:'logo',name:'logo',visible:true,kind:'image',role:'artwork',
+     sourceRule:'original',x:20,y:20,width:20,height:20}
+   const doc={...A.blankAssembly(),width:100,height:100,background:'#ffffff',layers:[patch]}
+   // Keep the red patch fixed so only the score mask changes.
+   const preview=A.renderAssembly(doc,{}).preview
+   const score=(...layers)=>C.difference({document:{...doc,layers:[patch,...layers]},assets:{}},proof,preview)
+   return {
+     base:score(),hiddenText:score({...text,visible:false}),hiddenOriginal:score({...original,visible:false}),
+     text:score(text),original:score(original),moved:score({...original,x:90,y:90}),
+     covered:score({...original,x:0,y:0,width:100,height:100})
+   }
+ },modules)
+ // The moved box clips to 10x10 and no longer covers the 20x20 red patch.
+ assert.deepEqual(scores,{base:6.8,hiddenText:6.8,hiddenOriginal:6.8,text:0,original:0,
+   moved:400*510/((10000-100)*3),covered:null})
+ console.log('PASS 对齐评分只排除可见文字和原件，越界裁剪与全遮罩',scores)
  const tests=await page.evaluate(async({assembly,imaging})=>{
    const A=await import(assembly),I=await import(imaging)
    const C=await import('/compose.ts'),E=await import('/engine.ts'),O=await import('/output.ts')

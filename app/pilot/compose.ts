@@ -76,7 +76,7 @@ export function difference(scene:Scene,proof:Img,rendered?:Img){
   const ref=resizeImg(proof,out.width,out.height)
   let sum=0, n=0
   const mask=new Uint8Array(d.width*d.height)
-  for(const l of d.layers.filter(l=>l.kind==='text'||l.sourceRule==='original')){
+  for(const l of d.layers.filter(l=>l.visible&&(l.kind==='text'||l.sourceRule==='original'))){
     const y0=Math.floor(l.y-(l.size||0))
     for(let y=Math.max(0,y0);y<Math.min(d.height,l.y+l.height);y++){
       const a=Math.max(0,Math.floor(l.x)),b=Math.min(d.width,Math.ceil(l.x+l.width))
