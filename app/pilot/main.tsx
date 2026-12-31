@@ -174,7 +174,8 @@ function App(){
      <div className="layers">{[...d.layers].reverse().map(l=><div key={l.id} className={selected===l.id?'chosen':''}>
       <input aria-label={l.name+' 显隐'} type="checkbox" checked={l.visible} disabled={step===2} onChange={e=>{
         const document={...d,layers:d.layers.map(a=>a.id===l.id?{...a,visible:e.target.checked}:a)}
-        if(candidate)setCandidate({...candidate,document});else change({...project,document})
+        if(candidate)setCandidate({...candidate,document,hiddenCopies:candidate.hiddenCopies?.filter(id=>id!==l.id)})
+        else change({...project,document})
       }}/>
       <button onClick={()=>select(l.id)}>{l.name}</button>
       <small>{l.kind==='text'?'字':l.kind==='shape'?'形':l.assetId?'已载':l.sourceRule==='original'?'原件':'待做'}</small>
@@ -214,12 +215,17 @@ function App(){
       <button className="wide" onClick={()=>{change({...project,direction:{...dir,phase:'approved',layoutReady:true}});go(1)}}>手动排版</button></>}
     <p>规划固定由 Codex 完成。选用 Nano Banana 后，方向稿和拆层使用 Vertex，按实际请求计费。</p>
     </>:step===1?<>{candidate?<><h3>检查候选</h3>
-      <p>{candidate.note}</p><p>核对主图位置、品牌留白、前后穿插。误差仅供参考。图层显隐只用于对照。</p>
+      <p>{candidate.note}</p><p>核对主图位置、品牌留白、前后穿插。误差仅供参考。手动切换显隐只用于对照。</p>
       <div className="row"><button disabled={!layer||!candidate.ids.includes(layer.id)||layer.role==='background'||candidate.ids.length<2} onClick={()=>local('搜索对齐',async()=>{setCandidate(registerLayer(candidate,selected,proof!));tell('仅调整候选位置，请核对整稿。')})}>对齐选中前景</button>
-      <button disabled={candidate.ids.length<3} onClick={()=>local('计算蒙版',async()=>{const a=await dedupe(candidate);setCandidate(a.scene);tell('后层遮去 '+a.count+' 个被同色不透明前景覆盖的像素。')})}>后景去重</button></div>
+      <button disabled={candidate.ids.length<3} onClick={()=>{
+        const a=dedupe(candidate)
+        setCandidate(a.scene)
+        tell(a.count?'已隐藏完全重复的后层，保留原素材。':'未发现新的完整副本。局部重叠与半透明边缘保持不变。')
+      }}>后景去重</button></div>
+      {!!candidate.hiddenCopies?.length&&<p>采用时将隐藏重复层「{d.layers.filter(l=>candidate.hiddenCopies!.includes(l.id)).map(l=>l.name).join('、')}」。勾选该层可取消隐藏。</p>}
       <button onClick={()=>setCandidate(original)}>还原候选</button>
       <button className="primary wide" onClick={()=>{
-       const document={...d,layers:d.layers.map((l,i)=>({...l,visible:project.document.layers[i].visible}))}
+       const document={...d,layers:d.layers.map((l,i)=>({...l,visible:project.document.layers[i].visible&&!candidate.hiddenCopies?.includes(l.id)}))}
        change({...project,document,assets:candidate.assets});tell('已采用候选。可以撤销或继续精修。')
       }}>确认采用</button>
       <button className="wide" onClick={()=>{setCandidate(undefined);raw(undefined);tell('已放弃候选，原稿保持不变。')}}>放弃候选</button>
