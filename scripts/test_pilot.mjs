@@ -90,6 +90,18 @@ try {
    const demo=await A.loadAssemblyDemo()
    const legacy=await A.unpackAssemblyProject(await O.pack({...demo,direction:{phase:'brief',image:null,layoutReady:true,brief:''}}))
    if(!legacy.document.layers.length||legacy.direction)throw Error('legacy save')
+   // A rounded trim can be below 299.9 PPI, while a large canvas one pixel short can exceed it.
+   for(const [widthMm,heightMm,w,h] of [[25,25,295,295],[50,25,591,295],[25,50,295,591],[400,200,4724,2362]]){
+     const document={...A.blankAssembly(),width:widthMm*4,height:heightMm*4,widthMm,heightMm,layers:[]}
+     const target=O.layout300({document,assets:{}})
+     if(target.document.width!==w||target.document.height!==h)throw Error('trim grid')
+     for(const [width,height] of [[w,h],[w-1,h],[w,h-1]]){
+       const report=O.audit({...target,document:{...target.document,width,height}},O.blankPrint)
+       const low=report.warnings.some(w=>w.includes('工作画布低于'))
+       if(low!==(width<w||height<h))throw Error(`canvas warning ${width}×${height} for ${widthMm}×${heightMm} mm`)
+       if(width===295&&height===295&&report.ppi.toFixed(3)!=='299.720')throw Error('actual canvas PPI')
+     }
+   }
    const aspect=[]
    for(const [widthMm,heightMm] of [[200,100],[150,210]]){
      const base=await E.proofScene({...demo,document:{...demo.document,widthMm,heightMm},direction:{brief:''}},demo.reference)

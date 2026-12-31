@@ -36,11 +36,14 @@ export function fitType(d:Doc){
   })
   return {document:validateAssembly({...d,layers}),changed}
 }
+// Match print_pilot.py's integer trim grid while reporting the actual PPI.
+const trimPx=(mm:number)=>Math.round(mm*300/25.4)
+
 // Re-layout native text and simple paths at target size. Never claim to recover lost raster detail.
 export function layout300(scene:Project):Project{
   const d=scene.document
   if(!d.widthMm||!d.heightMm||Math.abs(d.width*d.heightMm/(d.height*d.widthMm)-1)>.01)throw Error('先填写与画布比例一致的净尺寸')
-  const width=Math.round(d.widthMm*300/25.4),height=Math.round(d.heightMm*300/25.4)
+  const width=trimPx(d.widthMm),height=trimPx(d.heightMm)
   const document={...fitToReference(d,{width,height}),ppi:300}
   if(document.layers.filter(l=>l.kind==='image').reduce((n,l)=>n+l.width*l.height,0)>65000000)throw Error('重排超出单次内存预算，请缩小版面或减少满幅图层')
   return {...scene,document}
@@ -50,8 +53,8 @@ export function audit(scene:Scene,p:Print) {
   const warnings:string[]=[],blocks:string[]=[]
   const x=d.widthMm,y=d.heightMm
   const ppi=x&&y?Math.min(d.width/x,d.height/y)*25.4:null
-  if(!ppi) warnings.push('未指定成品净尺寸')
-  else if(ppi<299.9) warnings.push('工作画布低于 300 PPI，补像素不能增加原稿细节')
+  if(!x||!y) warnings.push('未指定成品净尺寸')
+  else if(d.width<trimPx(x)||d.height<trimPx(y)) warnings.push('工作画布低于 300 PPI，补像素不能增加原稿细节')
   if(x&&y&&Math.abs(d.width*y/(d.height*x)-1)>.01)warnings.push('成品与画布比例偏差超过 1%，请调整尺寸')
   const assets=[]
   for(const l of d.layers){
