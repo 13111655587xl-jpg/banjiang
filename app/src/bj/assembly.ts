@@ -175,6 +175,12 @@ export function splitRaster(image: Img, width: number, height: number): Img {
   splitCache.set(image, resized)
   return resized
 }
+export function fillsLayerBox(l: AssemblyLayer, image: Img): boolean {
+  if (l.splitSize) return true
+  return l.role !== 'background' && l.fit === 'box' &&
+    Math.abs((image.width / image.height) / (l.width / l.height) - 1) <= BOX_ASPECT_TOLERANCE
+}
+
 /**
  * 把图片层放进目标框。
  * 版匠按框生成或截取的素材（fit=box 且比例一致）直接铺满目标框：投影、散落物与主体的相对位置随框保留，不会因裁掉透明边再居中而偏移。
@@ -190,9 +196,7 @@ export function placeLayerImage(l: AssemblyLayer, image: Img): Raster {
     return cropCanvas(c, l.x, l.y)
   }
   const box = { x: l.x, y: l.y, w: l.width, h: l.height }
-  if (l.role === 'background' && !l.splitSize) return fitInto(image, box)
-  const matches = l.fit === 'box' && Math.abs((image.width / image.height) / (l.width / l.height) - 1) <= BOX_ASPECT_TOLERANCE
-  if (!l.splitSize && !matches) return fitInto(trimTransparent(image), box)
+  if (!fillsLayerBox(l, image)) return fitInto(l.role === 'background' ? image : trimTransparent(image), box)
   const width = Math.max(1, Math.round(l.width)), height = Math.max(1, Math.round(l.height))
   // 整幅前景和背景必须采用同一坐标映射，包括允许的 3% 画幅差及重排取整。
   const sized = l.splitSize ? splitRaster(image, width, height) : resizeImg(image, width, height)

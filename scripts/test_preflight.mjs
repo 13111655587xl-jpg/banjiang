@@ -45,7 +45,21 @@ export async function checkPreflight(page,modules){
       const raster=O.render(opened).layers[1].raster
       if(Math.abs(raster.height-height)>3||Math.abs(raster.top-20)>1)throw Error('金线框尺寸未随 SVG 更新')
     }
+    const label={...base.layers[1],x:10,y:199,text:'gypq',size:40,width:180}
+    if(!warnings(scene(label)).includes('裁切')||warnings(scene({...label,y:150})).includes('裁切'))
+      throw Error('预检须区分字尾裁切和正常基线')
+    if(!warnings(scene({...label,y:149,text:'A\ngypq',leading:50,tracking:40})).includes('裁切'))
+      throw Error('带字距的多行文字也需检查字尾')
+    const wide=await png(600,30)
+    const density=(height,role='artwork')=>{
+      const s=C.attach(scene({...mark,role,height,y:100-height/2}),mark.id,wide)
+      return O.audit(s,O.blankPrint).assets[0].minPpi
+    }
+    for(const ppi of [density(8),density(160),density(160,'background')]){
+      if(Math.abs(ppi-937.5)>.001)throw Error('有效分辨率应按实际落版尺寸计算')
+    }
   },modules)
+  console.log('PASS 字形裁切、多行字距和落版分辨率')
   console.log('PASS 相邻色块重排和金线框变形')
   console.log('PASS 正式原件替换、色相和净画布可见性')
 }

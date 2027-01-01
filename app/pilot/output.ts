@@ -1,8 +1,8 @@
 import {invoke} from '@tauri-apps/api/core'
-import {placeLayerImage,fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
+import {fillsLayerBox,placeLayerImage,fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
 import {assemblyFonts, type AssemblyDirection, type AssemblyDocument as Doc, type AssemblyLayer} from '../src/bj/assemblyTypes'
 import {exportFile,isDesktop} from '../src/bj/backend'
-import {imgToBlob,type Img} from '../src/bj/imaging'
+import {contentBox,fitSize,imgToBlob,type Img} from '../src/bj/imaging'
 import type {Scene} from './compose'
 import {ornament,vectorPath} from './ornament'
 
@@ -14,23 +14,38 @@ function measure(l:AssemblyLayer,size:number){
   const fallback=f.family.includes('Serif')||f.family.includes('Song')?'"Songti SC", serif':'"PingFang SC", sans-serif'
   const ctx=document.createElement('canvas').getContext('2d')!
   ctx.font=f.weight+' '+size+'px "'+f.family+'", '+fallback
+  ctx.textBaseline='alphabetic'
   const extra=(l.tracking||0)*size/1000
-  return Math.max(...(l.text||'').split('\n').map(s=>!extra?ctx.measureText(s).width:
-    [...s].reduce((w,c,i)=>w+ctx.measureText(c).width+(i?extra:0),0)))
+  let width=0,left=Infinity,right=-Infinity,top=Infinity,bottom=-Infinity
+  // Match textRaster: shape full lines unless tracking requires per-character placement.
+  for(const [i,line] of (l.text||'').split('\n').entries()){
+    const y=l.y+i*(l.leading??size*1.2)
+    let x=l.x
+    for(const run of extra?[...line]:[line]){
+      const m=ctx.measureText(run)
+      left=Math.min(left,x-m.actualBoundingBoxLeft)
+      right=Math.max(right,x+m.actualBoundingBoxRight)
+      top=Math.min(top,y-m.actualBoundingBoxAscent)
+      bottom=Math.max(bottom,y+m.actualBoundingBoxDescent)
+      width=Math.max(width,x-l.x+m.width)
+      x+=m.width+extra
+    }
+  }
+  return {width,left,right,top,bottom}
 }
 export function fitType(d:Doc){
   const changed:string[]=[]
   const layers=d.layers.map(l=>{
     if(l.kind!=='text'||!l.visible||!l.text?.trim())return l
     const limit=Math.min(d.width-l.x,l.width)
-    if(limit<=0||measure(l,l.size!)<=limit)return l
+    if(limit<=0||measure(l,l.size!).width<=limit)return l
     let lo=40,hi=Math.floor(l.size!*10)
     while(lo<hi){
       const mid=Math.ceil((lo+hi)/2)
-      if(measure(l,mid/10)<=limit)lo=mid
+      if(measure(l,mid/10).width<=limit)lo=mid
       else hi=mid-1
     }
-    if(lo/10>=l.size!||measure(l,lo/10)>limit)return l
+    if(lo/10>=l.size!||measure(l,lo/10).width>limit)return l
     changed.push(l.name)
     return {...l,size:lo/10}
   })
@@ -75,9 +90,9 @@ export function audit(scene:Scene,p:Print) {
     if(l.kind==='text'){
       const f=assemblyFonts.find(f=>f.ps===l.font)!
       if(!f.commercial) warnings.push(l.name+' · 检查字体授权和跨机替代')
-      const lines=(l.text||'').split('\n')
-      const w=measure(l,l.size!)
-      if(!l.text?.trim()||l.x<0||l.x+w>d.width||w>l.width||l.y-l.size!<0||l.y+(lines.length-1)*(l.leading||l.size!*1.2)>d.height) warnings.push(l.name+' · 检查空字、文字溢出或裁切')
+      const ink=measure(l,l.size!)
+      if(!l.text?.trim()||l.x<0||l.x+ink.width>d.width||ink.width>l.width||
+         ink.left<0||ink.right>d.width||ink.top<0||ink.bottom>d.height) warnings.push(l.name+' · 检查空字、文字溢出或裁切')
     }
     if(l.kind!=='image')continue
     const a=l.assetId&&scene.assets[l.assetId]
@@ -88,17 +103,14 @@ export function audit(scene:Scene,p:Print) {
     }
     const m=a.source.match(/native=(\d+)x(\d+)/)
     const w=Math.min(a.image.width,m?Number(m[1]):Infinity),h=Math.min(a.image.height,m?Number(m[2]):Infinity)
-    // For fitted artwork, transparent margins aren't available pixels.
-    let nativeW=w,nativeH=h
-    if(l.fit!=='box'&&l.role!=='background'){
-      let left=w,top=h,right=-1,bottom=-1
-      for(let i=0;i<a.image.width*a.image.height;i++)if(a.image.data[i*4+3]>0){
-        const px=i%a.image.width,py=Math.floor(i/a.image.width)
-        left=Math.min(left,px);right=Math.max(right,px);top=Math.min(top,py);bottom=Math.max(bottom,py)
-      }
-      nativeW=Math.min(w,right-left+1);nativeH=Math.min(h,bottom-top+1)
-    }
-    const effective=x&&y?Math.min(nativeW/(l.width*x/d.width),nativeH/(l.height*y/d.height))*25.4:null
+    // Use the same crop and integer placement as the renderer. Transparent
+    // margins on an adopted split sheet belong to its coordinate system.
+    const full=fillsLayerBox(l,a.image)
+    const crop=full||l.role==='background'?{w:a.image.width,h:a.image.height}:contentBox(a.image)
+    const placed=full?{width:Math.round(l.width),height:Math.round(l.height)}:
+      fitSize({width:crop.w,height:crop.h},{w:l.width,h:l.height})
+    const nativeW=w*crop.w/a.image.width,nativeH=h*crop.h/a.image.height
+    const effective=x&&y&&!ornament(l)?Math.min(nativeW/(placed.width*x/d.width),nativeH/(placed.height*y/d.height))*25.4:null
     assets.push({id:l.id,sourcePx:[w,h],minPpi:effective})
     if(effective!==null&&effective<299.9)warnings.push(l.name+' · 有效分辨率约 '+Math.round(effective)+' PPI')
   }
