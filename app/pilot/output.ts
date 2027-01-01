@@ -1,8 +1,8 @@
 import {invoke} from '@tauri-apps/api/core'
-import {fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
+import {placeLayerImage,fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
 import {assemblyFonts, type AssemblyDirection, type AssemblyDocument as Doc, type AssemblyLayer} from '../src/bj/assemblyTypes'
 import {exportFile,isDesktop} from '../src/bj/backend'
-import {imgToBlob} from '../src/bj/imaging'
+import {imgToBlob,type Img} from '../src/bj/imaging'
 import type {Scene} from './compose'
 import {ornament,vectorPath} from './ornament'
 
@@ -48,6 +48,18 @@ export function layout300(scene:Project):Project{
   if(document.layers.filter(l=>l.kind==='image').reduce((n,l)=>n+l.width*l.height,0)>65000000)throw Error('重排超出单次内存预算，请缩小版面或减少满幅图层')
   return {...scene,document}
 }
+// A transparent margin inside the trim does not mean the mark itself is visible.
+function originalInTrim(l:AssemblyLayer,image:Img,d:Doc){
+  const r=placeLayerImage(l,image)
+  const right=Math.min(r.width,d.width-r.left),bottom=Math.min(r.height,d.height-r.top)
+  for(let y=Math.max(0,-r.top);y<bottom;y++){
+    for(let x=Math.max(0,-r.left);x<right;x++){
+      if(r.rgba[(y*r.width+x)*4+3])return true
+    }
+  }
+  return false
+}
+
 export function audit(scene:Scene,p:Print) {
   const d=scene.document
   const warnings:string[]=[],blocks:string[]=[]
@@ -70,6 +82,10 @@ export function audit(scene:Scene,p:Print) {
     if(l.kind!=='image')continue
     const a=l.assetId&&scene.assets[l.assetId]
     if(!a){blocks.push(l.name+' · 素材未就绪');continue}
+    if(l.sourceRule==='original'){
+      if(l.hue)warnings.push(l.name+' · 正式原件已调整色相，请核对品牌色')
+      if(!originalInTrim(l,a.image,d))warnings.push(l.name+' · 正式原件在净画布内没有可见像素')
+    }
     const m=a.source.match(/native=(\d+)x(\d+)/)
     const w=Math.min(a.image.width,m?Number(m[1]):Infinity),h=Math.min(a.image.height,m?Number(m[2]):Infinity)
     // For fitted artwork, transparent margins aren't available pixels.

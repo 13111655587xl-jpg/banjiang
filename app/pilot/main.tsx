@@ -262,7 +262,7 @@ function App(){
            const a=await makeAssemblyAsset(file,'local-'+uid(),'操作者导入')
            change({...project,...attach(project,layer.id,a)});tell('图片已替换，请核对位置及授权。')
          })}/>
-         <label>用途<select value={layer.sourceRule==='original'?'original':layer.role} onChange={e=>patch(e.target.value==='original'?{role:'artwork',sourceRule:'original',assetId:undefined,source:undefined,splitSize:undefined}:{role:e.target.value as Layer['role'],sourceRule:'generate'})}>
+         <label>用途<select value={layer.sourceRule==='original'?'original':layer.role} onChange={e=>patch(e.target.value==='original'?{role:'artwork',sourceRule:'original',hue:undefined,fit:undefined,assetId:undefined,source:undefined,splitSize:undefined}:{role:e.target.value as Layer['role'],sourceRule:'generate'})}>
            <option value="original">客户原件</option><option value="background">背景</option><option value="product">产品</option><option value="artwork">透明装饰</option></select></label>
          {eligible(layer)&&<><label>素材说明<textarea maxLength={6000} rows={3} value={layer.prompt||''} onChange={e=>{patch({prompt:e.target.value});consent(false)}}/></label>
          <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('single','生成单层',j=>generate(project,engine,j,layer))}>单独重做这一层{engine==='gemini'?' · 2K':''}</button></>}
