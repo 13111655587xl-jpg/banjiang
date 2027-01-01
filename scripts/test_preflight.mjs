@@ -26,6 +26,26 @@ export async function checkPreflight(page,modules){
       throw Error('原件完全越界与仅剩一列必须区分')
     const banner=C.attach(scene({...mark,y:-100}),mark.id,await png(160,8))
     if(!warnings(banner).includes('没有可见像素'))throw Error('空白边不能代替原件')
+    const rect=(x,w)=>({id:'r'+x,name:'rect',kind:'shape',role:'shape',shape:'rect',fill:'#ff0000',
+      x,y:x,width:w,height:w,visible:true})
+    for(const side of [180,200,220,240,270,300,400]){
+      for(let x=1;x<100;x++){
+        const [a,b]=A.fitToReference(scene(rect(x,62),rect(x+62,20)).document,{width:side,height:side}).layers
+        if(a.x+a.width!==b.x||a.y+a.height!==b.y)throw Error('相邻图形重排后出现缝隙或重叠')
+      }
+    }
+    const sheet=scene(...[rect(0,42),rect(42,62),rect(104,96)].map(r=>({...r,y:0,height:200})))
+    const pixels=O.render(O.layout300(sheet)).preview.data
+    if(pixels.some((v,i)=>i%4===1&&v!==0))throw Error('重排后露出白底')
+    const art={...mark,sourceRule:'generate',width:132,height:68}
+    const frame=await C.decorate(scene(art),art,'frame','#ff0000')
+    for(const height of [68,150]){
+      frame.document.layers[0].height=height
+      const opened=await A.unpackAssemblyProject(await A.packAssemblyProject(frame.document,frame.assets,null))
+      const raster=O.render(opened).layers[1].raster
+      if(Math.abs(raster.height-height)>3||Math.abs(raster.top-20)>1)throw Error('金线框尺寸未随 SVG 更新')
+    }
   },modules)
+  console.log('PASS 相邻色块重排和金线框变形')
   console.log('PASS 正式原件替换、色相和净画布可见性')
 }
