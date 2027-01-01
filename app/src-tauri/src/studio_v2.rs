@@ -305,7 +305,27 @@ pub struct StudioSplitRequest {
     run_id: String,
     slot: String,
     mode: gemini_studio::SplitMode,
+    #[serde(default)]
+    image_size: gemini_studio::ImageSize,
     layers: Vec<gemini_studio::LayerSpec>,
+}
+
+#[test]
+fn split_request_defaults_only_omitted_size_to_one_k() {
+    let mut input = json!({
+        "referencePath": "fixture.png", "runId": "fixture", "slot": "layers",
+        "mode": "joint", "layers": [],
+    });
+    let parse = |body: &Value| serde_json::from_value::<StudioSplitRequest>(body.clone());
+    assert_eq!(json!(parse(&input).unwrap().image_size), "1K");
+    for size in ["1K", "2K", "4K"] {
+        input["imageSize"] = json!(size);
+        assert_eq!(json!(parse(&input).unwrap().image_size), size);
+    }
+    for invalid in [json!("3K"), json!("4k"), json!(4096), Value::Null] {
+        input["imageSize"] = invalid;
+        assert!(parse(&input).is_err());
+    }
 }
 
 #[tauri::command]
@@ -325,7 +345,7 @@ pub async fn studio_split_layers(
             .join(gemini_studio::job_segment(&request.run_id)?)
             .join(gemini_studio::job_segment(&request.slot)?);
         fs::create_dir_all(&job_dir).map_err(|_| "无法创建拆层目录")?;
-        config.split(&job_dir, &reference, request.mode, &request.layers)
+        config.split(&job_dir, &reference, request.mode, request.image_size, &request.layers)
     })
     .await
     .map_err(|error| format!("拆层线程异常：{error}"))?

@@ -1,3 +1,5 @@
+export const splitSizes = ['1K', '2K', '4K'] as const
+export type SplitSize = typeof splitSizes[number]
 export type AssemblyLayer = {
   id: string; name: string; kind: 'image' | 'text' | 'shape'; visible: boolean;
   x: number; y: number; width: number; height: number;
@@ -7,6 +9,8 @@ export type AssemblyLayer = {
   sourceRule?: AssemblySourceRule;
   /** box = 素材按这个目标框生成或截取，原样铺满目标框以保留位置关系；缺省 = 裁掉透明边后等比居中（旧工程与导入素材）。 */
   fit?: 'box';
+  /** 整幅拆层的请求档位。原始 PNG 自带透明留白，画质由实际像素判断。 */
+  splitSize?: SplitSize;
   text?: string; font?: string; size?: number; color?: string; leading?: number;
   /** 字距，Photoshop 单位 1/1000 em（100 = 每个字之后多空 0.1 个字宽）。 */
   tracking?: number;

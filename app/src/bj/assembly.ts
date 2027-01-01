@@ -2,7 +2,7 @@ import { buildTxt2, buildTySh } from './psdText'
 import { writePsd, type PsdNode } from './psd'
 import { composite, cropImg, createImg, fitInto, loadImg, resizeImg, trimTransparent, type Img, type Raster } from './imaging'
 import { shiftHue } from './localRepair'
-import { assemblyFonts, type AssemblyAsset, type AssemblyAssets, type AssemblyDocument, type AssemblyDirection, type AssemblyLayer, type ReferenceSize } from './assemblyTypes'
+import { assemblyFonts, splitSizes, type AssemblyAsset, type AssemblyAssets, type AssemblyDocument, type AssemblyDirection, type AssemblyLayer, type ReferenceSize, type SplitSize } from './assemblyTypes'
 import type { PsdExpected } from './backend'
 
 const hex = /^#[\da-f]{6}$/i
@@ -46,6 +46,10 @@ export function validateAssembly(value: unknown): AssemblyDocument {
       layer.sourceRule = l.sourceRule
     }
     if (l.fit !== undefined) { if (kind !== 'image' || l.fit !== 'box') throw Error(`「${layer.name}」素材摆放方式无效`); layer.fit = 'box' }
+    if (l.splitSize !== undefined) {
+      if (layer.fit !== 'box' || !l.assetId || !splitSizes.includes(l.splitSize as SplitSize)) throw Error('整幅拆层尺寸或素材无效')
+      layer.splitSize = l.splitSize as SplitSize
+    }
     if (kind === 'image' && l.assetId !== undefined) { const a = string(l.assetId, 100, '素材ID'); if (['__proto__', 'constructor', 'prototype'].includes(a)) throw Error('素材ID无效'); layer.assetId = a }
     if (kind === 'text') {
       layer.text = string(l.text, 1000, '文字'); layer.font = string(l.font, 100, '字体')
@@ -117,6 +121,12 @@ export function assemblyPlanPrompt(brief: string, reference?: ReferenceSize): st
   const commercialFonts = assemblyFonts.filter(f => f.commercial).map(f => f.ps).join(',')
   return `依据参考图规划可编辑的二维包装正面。需求：${brief.slice(0, 4000)}。仅输出JSON，schema="banjiang-assembly.v1"，name，${size}ppi=72，background="#ffffff"，layers按从下到上。最多${MAX_PLANNED_LAYERS}层。普通文字直接text，背景纯色/渐变、底牌用shape。品牌标志（包括品牌字标、英文标准字、带造型的品牌名文字）、认证标志、条码、二维码等客户已有的素材用image层，品牌字标不要用text重排，设sourceRule="original"，不写prompt，等待用户导入原资产，绝不生成替代；需要生成的产品图、插画、背景设sourceRule="generate"。产品图image单独生成，绝不从整图裁切。reference不是可见层，不要添加完整参考图。不把品牌、产品、文字合成在一个image中。每层共同字段id唯一、name、kind、role、visible=true、x/y（文字y为第一行基线）、width/height（正数）。image：role="product"或"background"或"artwork"，sourceRule="original"或"generate"，generate时prompt具体说明独立素材内容，不写assetId；product须透明完整轮廓，background须完整不透明且不含文字/前景。text：role="text",text,font,size,color="#RRGGBB"，参考图里字距明显加宽时填tracking（字距，1/1000 em，常见50..400），font必须从免费商用跨平台字体中选择：${commercialFonts}（英文衬线可用Didot）。shape：role="shape",shape="rect"或"ellipse"或"rounded",fill="#RRGGBB",可选fill2表示纵向渐变、radius表示圆角。顶层 artDirection 必须是一个不超过1500字符的字符串，不是对象或数组，描述焦点、阅读顺序、视角、材质、主光、色彩与明暗。每个图片层的 relation 必须是一个不超过700字符的字符串，不是对象或数组。字段示例：{"artDirection":"焦点为兔子；平视；左上柔光；米白与深青。","layers":[{"id":"brand","name":"品牌字标","kind":"image","role":"artwork","visible":true,"x":50,"y":50,"width":300,"height":100,"sourceRule":"original","relation":"位于背景前，避让标题。"}]}。每个图片层填写 relation，点名它在谁前后、接触位置、阴影归属、须避让的文字及裁切边界。按画面关系分配图层，主体的自阴影和不可拆细节随主体保留。共享背景、可独立移动的装饰或投影各有唯一归属，确保组装后层次连贯。不要用几个通用圆角卡片替代复杂画面，不补写参考图里看不清的认证或功效。`
 }
+// 原件可大于工作画布，例如 4096 × 4096 的方形图。画布预算另行校验。
+export function checkAssetSize({width, height}: ReferenceSize) {
+  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1 ||
+      width > 8192 || height > 8192 || width * height > 4096 ** 2)
+    throw Error('素材尺寸无效或超过限制（单边 8192，像素总数不超过 4096 × 4096）')
+}
 export async function makeAssemblyAsset(blob: Blob, name: string, source: string, id = `asset-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`): Promise<AssemblyAsset> {
   if (blob.size > 35_000_000) throw Error('单张素材不可超过35MB')
   if (!id || id.length > 100 || ['__proto__', 'constructor', 'prototype'].includes(id)) throw Error('素材ID无效')
@@ -130,7 +140,7 @@ export async function makeAssemblyAsset(blob: Blob, name: string, source: string
   blob = new Blob([bytes], { type: mime })
   const bitmap = await createImageBitmap(blob)
   const { width, height } = bitmap; bitmap.close()
-  if (width > 8192 || height > 8192 || width * height > 16_000_000) throw Error('素材超过尺寸限制（8192边长/1600万像素）')
+  checkAssetSize({width, height})
   const image = await loadImg(blob, 8192)
   let visible = false; for (let i = 3; i < image.data.length; i += 4) if (image.data[i]) { visible = true; break }
   if (!visible) throw Error('素材完全透明，没有可见内容')
@@ -148,6 +158,16 @@ export function validateAssemblyAsset(layer: AssemblyLayer, asset: AssemblyAsset
 export const PROOF_SOURCE_PREFIX = '方向稿截取'
 /** fit=box 的素材比例与目标框相差在此以内时，原样铺满目标框，保留透明留白里的位置关系。 */
 export const BOX_ASPECT_TOLERANCE = 0.03
+// 仅缓存该原件上一次映射的尺寸。移动、改字时复用，重排时始终从原图取样。
+const splitCache = new WeakMap<Img, Img>()
+export function splitRaster(image: Img, width: number, height: number): Img {
+  if (image.width === width && image.height === height) return image
+  const cached = splitCache.get(image)
+  if (cached?.width === width && cached.height === height) return cached
+  const resized = resizeImg(image, width, height)
+  splitCache.set(image, resized)
+  return resized
+}
 /**
  * 把图片层放进目标框。
  * 版匠按框生成或截取的素材（fit=box 且比例一致）直接铺满目标框：投影、散落物与主体的相对位置随框保留，不会因裁掉透明边再居中而偏移。
@@ -155,11 +175,13 @@ export const BOX_ASPECT_TOLERANCE = 0.03
  */
 export function placeLayerImage(l: AssemblyLayer, image: Img): Raster {
   const box = { x: l.x, y: l.y, w: l.width, h: l.height }
-  if (l.role === 'background') return fitInto(image, box)
+  if (l.role === 'background' && !l.splitSize) return fitInto(image, box)
   const matches = l.fit === 'box' && Math.abs((image.width / image.height) / (l.width / l.height) - 1) <= BOX_ASPECT_TOLERANCE
-  if (!matches) return fitInto(trimTransparent(image), box)
+  if (!l.splitSize && !matches) return fitInto(trimTransparent(image), box)
   const width = Math.max(1, Math.round(l.width)), height = Math.max(1, Math.round(l.height))
-  const sized = resizeImg(image, width, height)
+  // 整幅前景和背景必须采用同一坐标映射，包括允许的 3% 画幅差及重排取整。
+  const sized = l.splitSize ? splitRaster(image, width, height) : resizeImg(image, width, height)
+  if (l.role === 'background') return { left: Math.round(l.x), top: Math.round(l.y), width, height, rgba: sized.data }
   // 收紧到可见像素，PSD 图层边界不带大片空白，位置不变。
   let minX = width, minY = height, maxX = -1, maxY = -1
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) if (sized.data[(y * width + x) * 4 + 3] > 0) { if (x < minX) minX = x; if (x > maxX) maxX = x; if (y < minY) minY = y; if (y > maxY) maxY = y }
@@ -304,9 +326,13 @@ async function dataUrl(blob: Blob): Promise<string> {
   }
   return `data:${blob.type || 'application/octet-stream'};base64,${chunks.join('')}`
 }
-export async function packAssemblyProject(d: AssemblyDocument, assets: AssemblyAssets, reference: Blob | null, direction?: AssemblyDirection): Promise<string> {
+export function checkProjectBytes(d: AssemblyDocument, assets: AssemblyAssets, referenceBytes: number) {
   const needed = Object.values(assets).filter(a => d.layers.some(l => l.assetId === a.id))
-  if (needed.reduce((n, a) => n + a.blob.size, (reference?.size ?? 0) + (direction?.image?.size ?? 0)) > 95_000_000) throw Error('工程素材合计超过95MB，请减少素材尺寸再保存工程')
+  if (needed.reduce((n, a) => n + a.blob.size, referenceBytes) > 95_000_000) throw Error('工程素材合计超过95MB，请减少素材尺寸再保存工程')
+  return needed
+}
+export async function packAssemblyProject(d: AssemblyDocument, assets: AssemblyAssets, reference: Blob | null, direction?: AssemblyDirection): Promise<string> {
+  const needed = checkProjectBytes(d, assets, (reference?.size ?? 0) + (direction?.image?.size ?? 0))
   const document = validateAssembly(d)
   const packedAssets = []
   for (const { id, name, source, blob } of needed) {

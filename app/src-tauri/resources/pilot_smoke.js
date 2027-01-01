@@ -16,6 +16,16 @@
     ;(await wait(()=>btn('卷纸改稿示例'))).click()
     await wait(()=>document.querySelectorAll('.layers>div').length>5)
     receipt.rows=document.querySelectorAll('.layers>div').length
+    const engine=await wait(()=>document.querySelector('[aria-label="图像引擎"]'))
+    engine.value='gemini'
+    engine.dispatchEvent(new Event('change',{bubbles:true}))
+    const sizes=await wait(()=>document.querySelector('[aria-label="拆层尺寸"]'))
+    receipt.splitSizes=Array.from(sizes.options,o=>o.value)
+    if(sizes.value!=='1K'||receipt.splitSizes.join()!=='1K,2K,4K')throw Error('拆层尺寸选项异常')
+    sizes.value='4K'
+    sizes.dispatchEvent(new Event('change',{bubbles:true}))
+    await wait(()=>document.querySelector('.details .warning')?.innerText.includes('费用'))
+    if(btn('联合拆层')||btn('并行拆层'))throw Error('没有确认上传时拆层按钮应禁用')
     ;(await wait(()=>btn('定方向'))).click()
     const preset=await wait(()=>document.querySelector('[aria-label="包装规格"]'))
     preset.value='tissue-landscape'

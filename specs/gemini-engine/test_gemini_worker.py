@@ -100,6 +100,35 @@ class GeminiWorkerTest(unittest.TestCase):
         with Image.open(BytesIO(base64.urlsafe_b64decode(reference_part["data"]))) as jpeg:
             self.assertEqual(jpeg.size, (1600, 800))
 
+    def test_split_size_reaches_sdk_and_preserves_native_png(self):
+        foreground = Image.new("RGBA", (4096, 2048))
+        foreground.paste((80, 90, 100, 255), (100, 200, 800, 900))
+        layer = image_part(foreground)
+        background = image_part(Image.new("RGB", foreground.size, "teal"))
+        self.setup_vertex([(200, response([layer])), (200, response([background, layer]))])
+        for index, size in enumerate(["2K", "4K"]):
+            with self.subTest(size=size), workdir() as directory:
+                reference = directory / "reference.png"
+                Image.new("RGB", (640, 320), "violet").save(reference)
+                result = worker.generate({"project": "fixture", "location": "global"}, {
+                    "kind": "image", "model": "gemini-nano-banana-3", "prompt": "高清拆层",
+                    "size": size, "reference": str(reference),
+                    "outputs": ["foreground"] if index == 0 else ["background", "foreground"],
+                })
+                config = self.requests[index][1]["generationConfig"]["imageConfig"]
+                self.assertEqual(config["imageSize"], size)
+                self.assertNotIn("aspectRatio", config)
+                actual = result["images"][-1]
+                self.assertEqual((actual["width"], actual["height"]), foreground.size)
+                self.assertEqual((directory / f"{index}.png").read_bytes(),
+                                 base64.b64decode(layer["inlineData"]["data"]))
+
+    def test_invalid_image_size_never_creates_client(self):
+        with patch.object(worker.genai, "Client") as client:
+            with self.assertRaisesRegex(worker.WorkerError, "图片尺寸"):
+                worker.generate({}, {"kind": "image", "size": "8K", "prompt": "invalid"})
+            client.assert_not_called()
+
     def test_four_layer_joint_extends_timeout_and_still_requires_all_outputs(self):
         first = image_part(Image.new("RGB", (20, 20), "teal"))
         self.setup_vertex([(200, response([first]))])

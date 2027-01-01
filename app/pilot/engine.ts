@@ -1,11 +1,11 @@
 import {getIdentifier} from '@tauri-apps/api/app'
 import {invoke} from '@tauri-apps/api/core'
-import {assemblyPlanPrompt,assetExtractionPrompt,checkReferenceSize,directionDesignPrompt,makeAssemblyAsset,parseAssemblyPlan,validateAssembly} from '../src/bj/assembly'
+import {assemblyPlanPrompt,assetExtractionPrompt,checkProjectBytes,checkReferenceSize,directionDesignPrompt,makeAssemblyAsset,parseAssemblyPlan,validateAssembly} from '../src/bj/assembly'
 import {isDesktop,readImage,saveTempImage} from '../src/bj/backend'
 import {cropImg,imgToBlob,loadImg} from '../src/bj/imaging'
 import {assemble,attach,group,uid,type Candidate,type Split} from './compose'
 import type {Project} from './output'
-import type {AssemblyLayer} from '../src/bj/assemblyTypes'
+import type {AssemblyLayer,SplitSize} from '../src/bj/assemblyTypes'
 export type Engine='codex'|'gemini'
 export type Job={runId:string,slot:string}
 export type Status={configured:boolean,detail:string,engine:Engine}
@@ -81,10 +81,13 @@ export async function generate(project:Project,engine:Engine,job:Job,target?:Ass
   const layers=next.document.layers.map(l=>l.id===target.id?{...l,fit:'box' as const}:l)
   return {...next,document:{...next.document,layers},ids:[target.id],note:'单层候选 · '+target.name}
 }
-export async function split(project:Project,job:Job,mode:'joint'|'parallel'){
+export async function split(project:Project,job:Job,mode:'joint'|'parallel',imageSize:SplitSize='1K'){
   await requirePilot()
-  const layers=group(project.document)
+  const layers=group(project.document,imageSize)
   const referencePath=await saveTempImage(await imgToBlob(await loadImg(project.direction.image!,6000)),'canvas-'+uid())
-  const result=await invoke<Split>('studio_split_layers',{request:{...job,mode,engine:'gemini',layers,referencePath}})
-  return assemble(project,result,readImage)
+  const result=await invoke<Split>('studio_split_layers',{request:{...job,mode,engine:'gemini',imageSize,layers,referencePath}})
+  if((result.requestedImageSize??'1K')!==imageSize)throw Error('拆层档位与请求不符，请检查桌面版版本。已保留原稿。')
+  const candidate=await assemble(project,result,readImage)
+  checkProjectBytes(candidate.document,candidate.assets,project.direction.image!.size)
+  return candidate
 }

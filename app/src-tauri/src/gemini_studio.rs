@@ -496,6 +496,7 @@ impl Config {
         dir: &Path,
         reference: &Path,
         mode: SplitMode,
+        size: ImageSize,
         layers: &[LayerSpec],
     ) -> Result<SplitResult, String> {
         validate_layers(layers)?;
@@ -525,7 +526,7 @@ impl Config {
                     &ImageCall {
                         prompt: &prompt,
                         reference: Some(reference),
-                        size: ImageSize::OneK,
+                        size,
                         aspect_ratio: None,
                         roles: &roles,
                     },
@@ -552,7 +553,7 @@ impl Config {
                                     layer.description(),
                                 );
                                 let result = self.render(&rpc, &ImageCall {
-                                    prompt: &prompt, reference: Some(reference), size: ImageSize::OneK,
+                                    prompt: &prompt, reference: Some(reference), size,
                                     aspect_ratio: None, roles: &[layer.role],
                                 }, cancelled).and_then(|response| {
                                     validate_canvas(&response.images, response.reference_size, 1)?;
@@ -619,6 +620,7 @@ impl Config {
             .collect::<Result<Vec<_>, String>>()?;
         let result = SplitResult {
             mode,
+            requested_image_size: size,
             width,
             height,
             aspect_diff_pct,
@@ -811,12 +813,15 @@ impl Drop for RequestPermit {
     }
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
 pub(crate) enum ImageSize {
+    #[default]
     #[serde(rename = "1K")]
     OneK,
     #[serde(rename = "2K")]
     TwoK,
+    #[serde(rename = "4K")]
+    FourK,
 }
 
 #[derive(Clone, Copy, Deserialize, PartialEq, Eq, Serialize)]
@@ -884,6 +889,7 @@ struct TextResponse {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct SplitResult {
     mode: SplitMode,
+    requested_image_size: ImageSize,
     width: u32,
     height: u32,
     aspect_diff_pct: f64,
@@ -908,6 +914,9 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     static PROBE_TEST: Mutex<()> = Mutex::new(());
+    // The cancellation fixtures need both global request slots available on a deadline.
+    // Isolate them from the multi-size batch without serializing workers within a job.
+    static BATCH_TEST: Mutex<()> = Mutex::new(());
     struct Fixture(PathBuf);
 
     impl Fixture {
@@ -1136,6 +1145,7 @@ mod tests {
 
     #[test]
     fn parallel_failure_or_cancel_reaps_both_workers_and_discards_stage() {
+        let _guard = BATCH_TEST.lock().unwrap_or_else(|err| err.into_inner());
         for scenario in ["layer-0", "layer-1", "cancel"] {
             let dir = Fixture::new(&format!("pair-{scenario}"));
             let config = dir.config(r#"
@@ -1162,6 +1172,7 @@ mod tests {
                         &dir.0,
                         &dir.0.join("proof.png"),
                         SplitMode::Parallel,
+                        ImageSize::OneK,
                         &layers,
                     )
                 });
@@ -1208,38 +1219,50 @@ mod tests {
 
     #[test]
     fn gemini_batch_publish_is_ordered_and_complete_in_both_modes() {
+        let _guard = BATCH_TEST.lock().unwrap_or_else(|err| err.into_inner());
         for (name, mode) in [
             ("joint", SplitMode::Joint),
             ("parallel", SplitMode::Parallel),
         ] {
-            let dir = Fixture::new(name);
-            let config = dir.config(r#"
-                if [ "${PWD##*/}" = joint ]; then
-                    touch 0.png 1.png
-                    printf '%s' '{"referenceSize":[1774,887],"images":[{"width":1408,"height":704,"clearPixels":0,"semiTransparentPixels":0},{"width":1408,"height":704,"clearPixels":50,"semiTransparentPixels":5}]}' > response.json
-                else
-                    touch 0.png
-                    printf '%s' '{"referenceSize":[1774,887],"images":[{"width":1408,"height":704,"clearPixels":50,"semiTransparentPixels":5}]}' > response.json
-                fi
-            "#);
-            let layers = serde_json::from_value::<Vec<LayerSpec>>(json!([
-                {"id":"paper","role":"background","description":"紫色背景"},
-                {"id":"cat","role":"foreground","description":"活泼的小猫"},
-            ]))
-            .unwrap();
-            let result = config
-                .split(&dir.0, &dir.0.join("proof.png"), mode, &layers)
-                .unwrap();
-            assert_eq!((result.width, result.height), (1408, 704));
-            assert_eq!(result.layers[0].id, "paper");
-            assert_eq!(result.layers[1].id, "cat");
-            assert!(result.layers.iter().all(|layer| layer.image_path.is_file()));
-            assert!(dir.0.join("gemini-layers/receipt.json").is_file());
-            assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
-            assert!(config
-                .split(&dir.0, &dir.0.join("proof.png"), mode, &layers)
-                .is_err());
+            for requested in ["1K", "2K", "4K"] {
+                check_batch(name, mode, requested);
+            }
         }
+    }
+
+    fn check_batch(name: &str, mode: SplitMode, requested: &str) {
+        let dir = Fixture::new(name);
+        let size = serde_json::from_value::<ImageSize>(json!(requested)).unwrap();
+        // Check every worker request, then simulate a service returning a smaller canvas.
+        let config = dir.config(r#"
+            grep -Eq '"size"[[:space:]]*:[[:space:]]*"REQUESTED"' request.json
+            if [ "${PWD##*/}" = joint ]; then
+                touch 0.png 1.png
+                printf '%s' '{"referenceSize":[1774,887],"images":[{"width":1408,"height":704,"clearPixels":0,"semiTransparentPixels":0},{"width":1408,"height":704,"clearPixels":50,"semiTransparentPixels":5}]}' > response.json
+            else
+                touch 0.png
+                printf '%s' '{"referenceSize":[1774,887],"images":[{"width":1408,"height":704,"clearPixels":50,"semiTransparentPixels":5}]}' > response.json
+            fi
+        "#.replace("REQUESTED", requested).as_str());
+        let layers = serde_json::from_value::<Vec<LayerSpec>>(json!([
+            {"id":"paper","role":"background","description":"紫色背景"},
+            {"id":"cat","role":"foreground","description":"活泼的小猫"},
+        ]))
+        .unwrap();
+        let result = config
+            .split(&dir.0, &dir.0.join("proof.png"), mode, size, &layers)
+            .unwrap();
+        assert_eq!((result.width, result.height), (1408, 704));
+        assert_eq!(result.layers[0].id, "paper");
+        assert_eq!(result.layers[1].id, "cat");
+        assert!(result.layers.iter().all(|layer| layer.image_path.is_file()));
+        let receipt = read_json_value(&dir.0.join("gemini-layers/receipt.json"), "拆层").unwrap();
+        assert_eq!(receipt["result"]["requestedImageSize"], requested);
+        assert_eq!(receipt["result"]["width"], 1408);
+        assert_eq!(fs::read_dir(&dir.0).unwrap().count(), 2);
+        assert!(config
+            .split(&dir.0, &dir.0.join("proof.png"), mode, size, &layers)
+            .is_err());
     }
 
     #[test]
@@ -1255,7 +1278,13 @@ mod tests {
         ]))
         .unwrap();
         let result = config
-            .split(&dir.0, &dir.0.join("proof.png"), SplitMode::Joint, &layers)
+            .split(
+                &dir.0,
+                &dir.0.join("proof.png"),
+                SplitMode::Joint,
+                ImageSize::OneK,
+                &layers,
+            )
             .unwrap();
         let ipc = serde_json::to_value(result).unwrap();
         let pct = ipc["aspectDiffPct"].as_f64().unwrap();
@@ -1310,7 +1339,13 @@ mod tests {
         "#);
         let layers = test_layers();
         let error = config
-            .split(&dir.0, &dir.0.join("proof.png"), SplitMode::Joint, &layers)
+            .split(
+                &dir.0,
+                &dir.0.join("proof.png"),
+                SplitMode::Joint,
+                ImageSize::OneK,
+                &layers,
+            )
             .err()
             .unwrap();
         assert!(error.contains("画幅"));
@@ -1319,6 +1354,7 @@ mod tests {
 
     #[test]
     fn gemini_cancels_running_worker_without_publishing() {
+        let _guard = BATCH_TEST.lock().unwrap_or_else(|err| err.into_inner());
         let dir = Fixture::new("cancel");
         let config = dir.config("touch ../../started\nexec sleep 30");
         thread::scope(|scope| {

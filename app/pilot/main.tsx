@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useRef,useState} from 'react'
 import {createRoot} from 'react-dom/client'
 import {alignToProof,blankAssembly,loadAssemblyDemo,makeAssemblyAsset,unpackAssemblyProject,validateAssembly,validateDirection} from '../src/bj/assembly'
-import {assemblyFonts,canvasForMm,packagingPresets,type AssemblyLayer as Layer} from '../src/bj/assemblyTypes'
+import {assemblyFonts,canvasForMm,packagingPresets,splitSizes,type SplitSize,type AssemblyLayer as Layer} from '../src/bj/assemblyTypes'
 import {loadDraft,saveDraft} from '../src/bj/assemblyStorage'
 import {directionProof} from '../src/bj/directionProof'
 import {exportFile,isDesktop,revealExport,verifyPsd} from '../src/bj/backend'
@@ -26,6 +26,7 @@ function App(){
  const [statusMap,ready]=useState<Partial<Record<Engine,Status>>>({})
  const [proof,setProof]=useState<Img>(), [redact,mark]=useState(false),[checked,consent]=useState(false)
  const [print,settings]=useState(blankPrint)
+ const [splitSize,setSplitSize]=useState<SplitSize>('1K')
  const [last,exported]=useState<Awaited<ReturnType<typeof deliver>>>()
  const [busy,working]=useState(''),[job,track]=useState<Job>(), [restore,resume]=useState(false)
  const pending=useRef<Job|undefined>(undefined),mounted=useRef(true)
@@ -36,6 +37,7 @@ function App(){
  const layer=d.layers.find(l=>l.id===selected)
  const generated=d.layers.filter(eligible)
  const check=useMemo(()=>audit(p,print),[p,print])
+ const selectedAsset=check.assets.find(a=>a.id===selected)
  const image=useMemo(()=>dir.layoutReady?render(p).preview:null,[p,dir.layoutReady])
  const metric=useMemo(()=>candidate&&proof&&image?difference(candidate,proof,image):null,[candidate,proof,image])
  const connected=statusMap[engine]?.configured
@@ -67,6 +69,7 @@ function App(){
    }catch(e){tell(str(e))}
  }
  function reset(next:Project){
+   setSplitSize('1K')
    change(next,false);settings(blankPrint);select(next.document.layers.at(-1)?.id||'');go(next.direction.layoutReady?1:0)
    tell(next.direction.layoutReady?'已加载工程。请核准原件和排版。':'请核对正面，按需先遮挡敏感内容。')
  }
@@ -153,7 +156,7 @@ function App(){
    <aside>
     <fieldset disabled={!canEdit}>
      <h3>图像引擎</h3>
-     <select aria-label="图像引擎" value={engine} onChange={e=>{consent(false);choose(e.target.value as Engine)}}><option value="codex">Codex · 默认</option><option value="gemini">Nano Banana 3 · Vertex</option></select>
+     <select aria-label="图像引擎" value={engine} onChange={e=>{consent(false);setSplitSize('1K');choose(e.target.value as Engine)}}><option value="codex">Codex · 默认</option><option value="gemini">Nano Banana 3 · Vertex</option></select>
      <p className={connected?'ok':''}>{statusMap[engine]?.detail||'正在检测…'}</p>
      <div className="row"><small>规划 · Codex {statusMap.codex?.configured?'可用':'未就绪'}</small><button onClick={refresh}>刷新</button></div>
     </fieldset>
@@ -230,24 +233,39 @@ function App(){
       }}>确认采用</button>
       <button className="wide" onClick={()=>{setCandidate(undefined);raw(undefined);tell('已放弃候选，原稿保持不变。')}}>放弃候选</button>
      </>:<>
-      <h3>素材制作</h3>{checkCloud}
+      <h3>素材制作</h3>
+      {engine==='gemini'&&<>
+        <label>拆层尺寸
+          <select aria-label="拆层尺寸" value={splitSize} onChange={e=>{setSplitSize(e.target.value as SplitSize);consent(false)}}>
+            {splitSizes.map(s=><option key={s} value={s}>{s} · {s==='1K'?'试拆':s==='2K'?'精细':'高清'}</option>)}
+          </select>
+        </label>
+        <p className={splitSize==='1K'?'':'warning'}>联合与并行拆层按所选档位重新生成。{splitSize==='1K'?'先检查位置，再按需选择高清档。':'费用和内存用量可能增加，实际像素以返回结果为准。'}</p>
+      </>}
+      {checkCloud}
       {proof&&(proof.width!==d.width||proof.height!==d.height)&&<p className="warning">已重排至印刷尺寸。要重新请求素材，请先撤销重排或导入同尺寸方向稿。</p>}
-      {engine==='gemini'&&<><button className="primary wide" disabled={!connected||!cloud} onClick={()=>remote('layers','联合拆层',j=>split(project,j,'joint'))}>联合拆层 · {generated.length} 层</button>
-      <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('layers','并行拆层',j=>split(project,j,'parallel'))}>并行拆层 · {generated.length} 次请求</button>
-      <p>整组将重做可见的生成层，先预览再采用。品牌原件、文字与色块保持独立。</p></>}
+      {engine==='gemini'&&<><button className="primary wide" disabled={!connected||!cloud} onClick={()=>remote('layers',splitSize+' 联合拆层',j=>split(project,j,'joint',splitSize))}>联合拆层 · {generated.length} 层</button>
+      <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('layers',splitSize+' 并行拆层',j=>split(project,j,'parallel',splitSize))}>并行拆层 · {generated.length} 次请求</button>
+      <p>采用后，工程内保留每层原图。品牌原件、文字与色块保持独立。</p></>}
       <button className="wide" onClick={()=>go(2)}>下一步 · 印前与导出</button>
      </>}
      {layer&&<><h3>{layer.name}</h3>
+       {layer.splitSize&&selectedAsset&&<div>
+         <p>请求 {layer.splitSize} · 原图 {selectedAsset.sourcePx.join(' × ')} px</p>
+         {selectedAsset.minPpi!==null&&check.ppi!==null&&<p className={Math.min(selectedAsset.minPpi,check.ppi)<299.9?'warning':'ok'}>
+           素材约 {Math.round(selectedAsset.minPpi)} PPI · 画布约 {Math.round(check.ppi)} PPI
+         </p>}
+       </div>}
        {!candidate&&<div className="row"><button onClick={()=>move(1)}>上移</button><button onClick={()=>move(-1)}>下移</button><button onClick={()=>{change({...project,document:{...d,layers:d.layers.filter(l=>l.id!==selected)}});select('')}}>删除</button></div>}
        {layer.kind==='image'&&!candidate&&<>
          <Pick label={layer.sourceRule==='original'?'导入正式原件':'替换图片'} accept={images} onPick={file=>local('载入图片',async()=>{
            const a=await makeAssemblyAsset(file,'local-'+uid(),'操作者导入')
            change({...project,...attach(project,layer.id,a)});tell('图片已替换，请核对位置及授权。')
          })}/>
-         <label>用途<select value={layer.sourceRule==='original'?'original':layer.role} onChange={e=>patch(e.target.value==='original'?{role:'artwork',sourceRule:'original',assetId:undefined,source:undefined}:{role:e.target.value as Layer['role'],sourceRule:'generate'})}>
+         <label>用途<select value={layer.sourceRule==='original'?'original':layer.role} onChange={e=>patch(e.target.value==='original'?{role:'artwork',sourceRule:'original',assetId:undefined,source:undefined,splitSize:undefined}:{role:e.target.value as Layer['role'],sourceRule:'generate'})}>
            <option value="original">客户原件</option><option value="background">背景</option><option value="product">产品</option><option value="artwork">透明装饰</option></select></label>
          {eligible(layer)&&<><label>素材说明<textarea maxLength={6000} rows={3} value={layer.prompt||''} onChange={e=>{patch({prompt:e.target.value});consent(false)}}/></label>
-         <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('single','生成单层',j=>generate(project,engine,j,layer))}>单独重做这一层</button></>}
+         <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('single','生成单层',j=>generate(project,engine,j,layer))}>单独重做这一层{engine==='gemini'?' · 2K':''}</button></>}
          {layer.sourceRule!=='original'&&layer.role==='artwork'&&<details>
           <summary>本地绘制装饰 · SVG</summary>
           <p>按当前图层位置与尺寸绘制，选择样式将替换这层。路径另存于 geometry.svg。</p>
@@ -278,6 +296,7 @@ function App(){
     </>:<>
      <h3>印前预检 · 校样</h3>{dimensions}
      <p>{check.ppi?'画布约 '+check.ppi.toFixed(1)+' PPI':'尚无成品尺寸'}　{d.widthMm&&d.heightMm?'300 PPI 需要 '+[d.widthMm,d.heightMm].map(v=>Math.round(v*300/25.4)).join(' × '):''}</p>
+     {d.layers.some(l=>l.splitSize)&&<p>PSD 按当前画布导出。重排时从工程内的拆层原图重新取样，请核对各层清晰度。</p>}
      <button disabled={!d.widthMm||!d.heightMm} onClick={()=>local('重排校样',async()=>{change(layout300(project));tell('文字和几何图形按净尺寸重排。请核查位图有效分辨率并重新选择印前附件。')})}>按净尺寸重排至 300 PPI</button>
      <button onClick={()=>{
        const fitted=fitType(project.document)

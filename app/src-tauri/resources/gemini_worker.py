@@ -108,6 +108,8 @@ def collect_parts(responses, receipt):
 
 
 def generate(config, request, receipt=None):
+    if request["kind"] == "image" and request.get("size") not in ("1K", "2K", "4K"):
+        raise WorkerError("图片尺寸必须为 1K、2K 或 4K")
     contents = [request["prompt"]]
     reference_size = None
     if request.get("reference"):

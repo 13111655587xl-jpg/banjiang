@@ -23,4 +23,6 @@ Install Google Chrome to run `npm test` and `npm run reproduce` from `app/`. The
 
 The optional macOS build integrates local Codex CLI and a Vertex image provider. AI actions send content to external services and may incur charges. The web demo has these actions disabled. Desktop CMYK proofs need a licensed output ICC. Print approval, official artwork, typeface rights, registration and colour checks remain with the designer and printer.
 
+For desktop Vertex splits, use **拆层尺寸** to try 1K first and request 2K or 4K when ready. Both joint and parallel modes regenerate visible artwork. Review the returned pixel dimensions and alignment before accepting. Save the project to keep the returned PNGs. **按净尺寸重排至 300 PPI** renders from those originals at the target print size. The PSD contains raster layers at the current canvas scale. The requested tier does not guarantee print quality. See [limits and offline tests](docs/development.md#hd-split).
+
 Please use only synthetic data in public reports. Projects embed images, and diagnostic logs may contain sensitive paths and prompts. See [contributing](CONTRIBUTING.md) and [security](SECURITY.md).

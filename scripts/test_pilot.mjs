@@ -4,6 +4,7 @@ import {resolve,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {mkdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {checkSplitSources} from './test_split_sources.mjs'
 
 const require=createRequire(new URL('../app/package.json', import.meta.url))
 const {createServer}=await import(require.resolve('vite'))
@@ -152,7 +153,9 @@ try {
      return I.imgToBlob(img)
    }
    const cand=await C.assemble(scene,result,read)
-   if(scene.document.layers[0].assetId||Object.values(cand.assets).some(x=>x.image.width!==100))throw Error('shared coordinates')
+   if(scene.document.layers[0].assetId||Object.values(cand.assets).some(x=>x.image.width!==103))throw Error('native dimensions')
+   const [,base,front]=A.renderAssembly(cand.document,cand.assets).layers.map(x=>x.raster)
+   if(base.width!==100||base.height!==100||base.left||base.top||front.left<50||front.left>55)throw Error('shared coordinates')
    let rejected=0
    for(const x of [{...result,aspectDiffPct:300},{...result,layers:parts.slice(1)},{...result,width:104,aspectDiffPct:4},{...result,layers:[...parts].reverse()}]){
      try{await C.assemble(scene,x,read)}catch{rejected++}
@@ -162,6 +165,7 @@ try {
    return {aspect,rejected}
  },modules)
  console.log('PASS 旧工程重开、抽纸与瓶贴净尺寸、边界与异常',tests)
+ await checkSplitSources(page,modules,out)
  const overlap=await page.evaluate(async({assembly,imaging})=>{
    const A=await import(assembly),I=await import(imaging),C=await import('/compose.ts')
    const asset=async(id,x,y,w,h,edge=false)=>{
@@ -211,7 +215,7 @@ try {
      const g=c.getContext('2d');g.fillStyle=fg?'#df5533':'#eeeeee';g.fillRect(0,0,fg?130:320,160)
      return new Promise(resolve=>c.toBlob(async b=>resolve(await b.arrayBuffer())))
    }
-   window.__calls=[]
+   window.__calls=[];window.__splits=[]
    window.__TAURI_INTERNALS__={invoke:async(cmd,payload)=>{
      window.__calls.push(cmd)
      if(cmd==='plugin:app|identifier')return 'org.banjiang.studio'
@@ -221,8 +225,9 @@ try {
      if(cmd==='studio_cancel_image')return null
      if(cmd==='studio_split_layers'){
        if(payload.request.engine!=='gemini')throw Error('wrong provider')
+       window.__splits.push([payload.request.mode,payload.request.imageSize])
        if(window.__hold)await new Promise(res=>window.__release=res)
-       return {width:320,height:160,aspectDiffPct:0,elapsedSeconds:6,layers:payload.request.layers.map(l=>({...l,width:320,height:160,imagePath:l.id}))}
+       return {requestedImageSize:payload.request.imageSize,width:320,height:160,aspectDiffPct:0,elapsedSeconds:6,layers:payload.request.layers.map(l=>({...l,width:320,height:160,imagePath:l.id}))}
      }
      throw Error(cmd)
    }}
@@ -233,6 +238,8 @@ try {
    const document={width:4000,height:2500,layers:Array.from({length:6},(_,i)=>({kind:'image',visible:true,role:i?'artwork':'background'}))}
    for(const mode of ['joint','parallel']){
      try{await E.split({document},{},mode);throw Error('allowed large canvas')}
+     catch(e){if(!String(e).includes('内存安全'))throw e}
+     try{await E.split({document:{...document,width:900,height:900}},{},mode,'4K');throw Error('allowed large originals')}
      catch(e){if(!String(e).includes('内存安全'))throw e}
    }
    if(window.__calls.some(cmd=>cmd==='studio_split_layers'||cmd==='studio_save_temp_image'))throw Error('unexpected billable request')
@@ -255,10 +262,15 @@ try {
  }))})
  await layout(['background','artwork'])
  const confirm=()=>ui.getByRole('checkbox',{name:/脱敏/}).check()
+ const size=ui.getByLabel('拆层尺寸')
+ assert.equal(await size.inputValue(),'1K')
  await confirm()
  await btn('联合拆层 · 2 层').click()
  await btn('放弃候选').click()
  assert.equal(await ui.getByText('待做',{exact:true}).count(),2)
+ await confirm();await size.selectOption('2K')
+ assert.equal(await ui.getByRole('checkbox',{name:/脱敏/}).isChecked(),false)
+ assert.equal(await btn('并行拆层 · 2 次请求').isDisabled(),true)
  await ui.evaluate(()=>window.__hold=true)
  await confirm();await btn('并行拆层 · 2 次请求').click()
  await ui.waitForFunction(()=>!!window.__release)
@@ -266,8 +278,14 @@ try {
  await ui.evaluate(()=>{window.__release();window.__hold=false})
  await ui.getByText(/已停止等待/).waitFor()
  assert.equal(await btn('确认采用').count(),0)
+ await size.selectOption('4K')
+ await ui.screenshot({path:join(out,'拆层档位.png')})
  await confirm();await btn('联合拆层 · 2 层').click()
  await btn('确认采用').waitFor()
+ assert.deepEqual(await ui.evaluate(()=>window.__splits),[['joint','1K'],['parallel','2K'],['joint','4K']])
+ await ui.getByText(/请求 4K · 实际每层 320 × 160 px/).waitFor()
+ await ui.getByText(/素材约 41 PPI · 画布约 41 PPI/).waitFor()
+ await ui.screenshot({path:join(out,'拆层实际像素.png')})
  await ui.getByLabel('asset-1 显隐').uncheck()
  await btn('确认采用').click()
  assert.equal(await ui.getByText('已载',{exact:true}).count(),2)
@@ -276,6 +294,7 @@ try {
  assert.equal(await ui.getByText('待做',{exact:true}).count(),2)
  await ui.getByRole('button',{name:/定方向/}).click()
  await layout(['background','artwork','artwork'])
+ assert.equal(await size.inputValue(),'1K')
  await confirm();await btn('联合拆层 · 3 层').click()
  const back=ui.getByLabel('asset-1 显隐')
  await btn('后景去重').click()
