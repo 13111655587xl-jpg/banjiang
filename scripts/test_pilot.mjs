@@ -4,6 +4,7 @@ import {resolve,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {mkdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {checkReveal} from './test_reveal.mjs'
 import {checkPreflight} from './test_preflight.mjs'
 import {checkSplitSources} from './test_split_sources.mjs'
 
@@ -33,6 +34,7 @@ try {
  })
  await page.goto(url)
  const click=name=>page.getByRole('button',{name,exact:true}).click()
+ await checkReveal(page,out)
  await click('卷纸改稿示例')
  await page.locator('.layers>div').first().waitFor()
  await page.getByText('方向稿',{exact:true}).waitFor()
@@ -47,6 +49,58 @@ try {
    return [String.fromCharCode(...psd.slice(0,4)),audit.productionApproved,audit.export.expected.editableTextLayerCount]
  })
  assert.deepEqual(await stats(),['8BPS',false,4])
+ const matchPreview=async()=>{
+   const changed=await page.locator('main .stage canvas').last().evaluate(async el=>{
+     const src=window.__exports.find(f=>f.filename==='input.png')
+     const png=await createImageBitmap(new Blob([src.bytes],{type:'image/png'}))
+     if(png.width!==el.width||png.height!==el.height)throw Error('PNG 和当前合成尺寸不一致')
+     const copy=document.createElement('canvas')
+     copy.width=png.width;copy.height=png.height
+     const ctx=copy.getContext('2d')
+     ctx.drawImage(png,0,0)
+     png.close()
+     const rgb=ctx.getImageData(0,0,copy.width,copy.height).data
+     const shown=el.getContext('2d').getImageData(0,0,el.width,el.height).data
+     let count=0
+     for(let i=0;i<rgb.length;i+=4){
+       if(rgb[i]!==shown[i]||rgb[i+1]!==shown[i+1]||rgb[i+2]!==shown[i+2]||rgb[i+3]!==shown[i+3])count++
+     }
+     return count
+   })
+   assert.equal(changed,0,'导出 PNG 和当前合成有不同像素')
+ }
+ await matchPreview()
+ const prior={name:'preflight.json',mimeType:'application/json',buffer:Buffer.from(await page.evaluate(()=>Array.from(window.__exports[3].bytes)))}
+ const comparePrevious=async()=>{
+   const box=page.locator('details.revision')
+   if(!await box.evaluate(el=>el.open))await box.locator('summary').click()
+   await page.getByLabel('选取上版预检单').setInputFiles(prior)
+   await box.locator('b').waitFor()
+   return box.locator('p').allTextContents()
+ }
+ await comparePrevious()
+ assert.equal(await page.locator('details.revision b').innerText(),'所查字段未发现变化')
+ await page.getByRole('button',{name:/做细节/}).click()
+ await click('包装数量')
+ await page.locator('aside.details textarea').fill('10 卷装')
+ await page.getByLabel('橘色小鸟 显隐').uncheck()
+ await click('下一步 · 印前与导出')
+ assert.equal(await page.locator('details.revision b').count(),0)
+ const changes=await comparePrevious()
+ assert.ok(changes.some(x=>x.includes('12 卷装')&&x.includes('10 卷装')))
+ assert.ok(changes.some(x=>x.includes('橘色小鸟 · 已隐藏')))
+ await page.getByLabel('本次只改哪一层文字').selectOption('pack')
+ const expected=page.getByLabel('订单要求的完整新文字',{exact:true})
+ await expected.fill('16 卷装')
+ await page.getByText(/当前文字与订单不符/).waitFor()
+ await expected.fill('10 卷装')
+ await page.getByText('文字相符，另有 1 条记录待核对').waitFor()
+ assert.match(await page.locator('details.revision .check-line').innerText(),/橘色小鸟.*已隐藏/)
+ await page.getByLabel('本次只改哪一层文字').selectOption('spec')
+ assert.equal(await expected.inputValue(),'')
+ await click('清除对照')
+ assert.equal(await page.locator('details.revision b').count(),0)
+ console.log('PASS 上版预检单对照，修改工程后旧结果失效')
  await click('新建')
  await page.evaluate(()=>{window.__exports=[]})
  await click('花卉礼盒示例')
@@ -57,6 +111,8 @@ try {
  await click('导出分层 PSD')
  await page.waitForFunction(()=>window.__exports?.length>=5)
  assert.deepEqual(await stats(),['8BPS',false,2])
+ await matchPreview()
+ console.log('PASS 卷纸与礼盒的当前合成逐像素匹配导出 PNG')
  await click('新建')
  const input=page.getByLabel('导入已有方向稿')
  await input.setInputFiles(join(root,'app/public/assembly-demo/reference.png'))

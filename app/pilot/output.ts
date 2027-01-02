@@ -1,8 +1,12 @@
 import {invoke} from '@tauri-apps/api/core'
-import {fillsLayerBox,placeLayerImage,fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
+import {fillsLayerBox,fitToReference,buildAssemblyExport,packAssemblyProject,renderAssembly,sha256,PROOF_SOURCE_PREFIX,validateAssembly} from '../src/bj/assembly'
 import {assemblyFonts, type AssemblyDirection, type AssemblyDocument as Doc, type AssemblyLayer} from '../src/bj/assemblyTypes'
 import {exportFile,isDesktop} from '../src/bj/backend'
-import {contentBox,fitSize,imgToBlob,type Img} from '../src/bj/imaging'
+import type {TextPreview} from '../src/bj/textPreview'
+import {fitRectStrips} from '../src/bj/rectStrips'
+import {quantityWarnings,readQuantities,type SpecText} from '../src/bj/quantities'
+import {inspectOriginals,type OriginalVisibility} from '../src/bj/originalVisibility'
+import {contentBox,fitSize,imgToBlob} from '../src/bj/imaging'
 import type {Scene} from './compose'
 import {ornament,vectorPath} from './ornament'
 
@@ -60,22 +64,31 @@ export function layout300(scene:Project):Project{
   if(!d.widthMm||!d.heightMm||Math.abs(d.width*d.heightMm/(d.height*d.widthMm)-1)>.01)throw Error('先填写与画布比例一致的净尺寸')
   const width=trimPx(d.widthMm),height=trimPx(d.heightMm)
   const document={...fitToReference(d,{width,height}),ppi:300}
+  // Restrict strip constraints to explicit print reflow. Model layout import
+  // must still accept a plan that contains overlapping or off-page artwork.
+  fitRectStrips(d,document.layers,'x',width/d.width)
+  fitRectStrips(d,document.layers,'y',height/d.height)
   if(document.layers.filter(l=>l.kind==='image').reduce((n,l)=>n+l.width*l.height,0)>65000000)throw Error('重排超出单次内存预算，请缩小版面或减少满幅图层')
   return {...scene,document}
 }
-// A transparent margin inside the trim does not mean the mark itself is visible.
-function originalInTrim(l:AssemblyLayer,image:Img,d:Doc){
-  const r=placeLayerImage(l,image)
-  const right=Math.min(r.width,d.width-r.left),bottom=Math.min(r.height,d.height-r.top)
-  for(let y=Math.max(0,-r.top);y<bottom;y++){
-    for(let x=Math.max(0,-r.left);x<right;x++){
-      if(r.rgba[(y*r.width+x)*4+3])return true
-    }
+function withVisibility(check:ReturnType<typeof basicAudit>,originals:OriginalVisibility[]){
+  const warnings=[...check.warnings]
+  for(const item of originals){
+    if(item.status==='empty-in-trim')warnings.push(item.name+' · 正式原件在净画布内没有可见像素')
+    if(item.status==='fully-covered')warnings.push(item.name+' · 正式原件被上层完全遮挡，请检查图层顺序和显隐')
   }
-  return false
+  return {...check,originals,warnings}
 }
 
-export function audit(scene:Scene,p:Print) {
+export function audit(scene:Scene,p:Print,originals?:OriginalVisibility[]){
+  const check=basicAudit(scene,p)
+  if(!originals&&scene.document.layers.some(l=>l.visible&&l.sourceRule==='original'&&l.assetId)){
+    originals=inspectOriginals(scene.document,render(scene).layers)
+  }
+  return withVisibility(check,originals??[])
+}
+
+function basicAudit(scene:Scene,p:Print) {
   const d=scene.document
   const warnings:string[]=[],blocks:string[]=[]
   const x=d.widthMm,y=d.heightMm
@@ -84,6 +97,7 @@ export function audit(scene:Scene,p:Print) {
   else if(d.width<trimPx(x)||d.height<trimPx(y)) warnings.push('工作画布低于 300 PPI，补像素不能增加原稿细节')
   if(x&&y&&Math.abs(d.width*y/(d.height*x)-1)>.01)warnings.push('成品与画布比例偏差超过 1%，请调整尺寸')
   const assets=[]
+  const labels:SpecText[]=[]
   for(const l of d.layers){
     if(l.sourceRule==='original'&&(!l.visible||!l.assetId||scene.assets[l.assetId]?.source.startsWith(PROOF_SOURCE_PREFIX))) warnings.push(l.name+' · 尚未核准正式原件')
     if(!l.visible) continue
@@ -91,6 +105,8 @@ export function audit(scene:Scene,p:Print) {
       const f=assemblyFonts.find(f=>f.ps===l.font)!
       if(!f.commercial) warnings.push(l.name+' · 检查字体授权和跨机替代')
       const ink=measure(l,l.size!)
+      if(ink.right>0&&ink.left<d.width&&ink.bottom>0&&ink.top<d.height)
+        labels.push({id:l.id,text:l.text||'',bounds:[ink.left,ink.top,ink.right,ink.bottom]})
       if(!l.text?.trim()||l.x<0||l.x+ink.width>d.width||ink.width>l.width||
          ink.left<0||ink.right>d.width||ink.top<0||ink.bottom>d.height) warnings.push(l.name+' · 检查空字、文字溢出或裁切')
     }
@@ -99,7 +115,6 @@ export function audit(scene:Scene,p:Print) {
     if(!a){blocks.push(l.name+' · 素材未就绪');continue}
     if(l.sourceRule==='original'){
       if(l.hue)warnings.push(l.name+' · 正式原件已调整色相，请核对品牌色')
-      if(!originalInTrim(l,a.image,d))warnings.push(l.name+' · 正式原件在净画布内没有可见像素')
     }
     const m=a.source.match(/native=(\d+)x(\d+)/)
     const w=Math.min(a.image.width,m?Number(m[1]):Infinity),h=Math.min(a.image.height,m?Number(m[2]):Infinity)
@@ -114,6 +129,8 @@ export function audit(scene:Scene,p:Print) {
     assets.push({id:l.id,sourcePx:[w,h],minPpi:effective})
     if(effective!==null&&effective<299.9)warnings.push(l.name+' · 有效分辨率约 '+Math.round(effective)+' PPI')
   }
+  const quantities=readQuantities(labels)
+  warnings.push(...quantityWarnings(quantities))
   if(ppi&&Math.abs(ppi-d.ppi)>1) warnings.push('PSD 标注值与成品比例不一致，建议按净尺寸重排')
   if(!p.die) warnings.push('未提供刀线叠图，结构未验')
   if(!p.profile)warnings.push('仅导出 RGB，未选印厂 CMYK ICC')
@@ -124,7 +141,7 @@ export function audit(scene:Scene,p:Print) {
   if(p.profile&&(!x||!y||Math.abs(d.width*y/(d.height*x)-1)>.01))blocks.push('打样需尺寸明确且比例误差不超过 1%')
   if(!Number.isFinite(p.bleed)||p.bleed<0||p.bleed>20)blocks.push('出血范围 0–20 mm')
   if(!d.layers.some(l=>l.visible))blocks.push('至少需要一个可见图层')
-  return {status:'NOT_PRODUCTION_APPROVED',productionApproved:false,ppi,assets,blocks,warnings,
+  return {status:'NOT_PRODUCTION_APPROVED',productionApproved:false,ppi,assets,quantities,blocks,warnings,
     print:{method:p.method,material:p.material,spotInk:p.ink,bleedMm:p.bleed},
     manualChecks:['商标与条码原件','文字校对、字体与字距','实际刀模、封口、出血','专色与白墨套印、陷印','实物校色与签样']}
 }
@@ -144,8 +161,8 @@ const obj=(x:unknown)=>txt(JSON.stringify(x,null,2))
 export function pack(scene:Project){
   return packAssemblyProject(scene.document,scene.assets,null,!scene.direction.image&&scene.direction.layoutReady?undefined:scene.direction)
 }
-export async function makeOutput(scene:Project,p:Print){
-  const d=scene.document, check=audit(scene,p)
+export async function makeOutput(scene:Project,p:Print,textPreview?:TextPreview){
+  const d=scene.document, check=basicAudit(scene,p)
   if(check.blocks.length)throw Error(check.blocks.join(' / '))
   if(!scene.direction.layoutReady)throw Error('请确认方向并准备图层')
   const bundle:Record<string,Uint8Array>={}
@@ -164,17 +181,17 @@ export async function makeOutput(scene:Project,p:Print){
     bundle[name]=bytes;sources[name]=await sha256(bytes)
   }
   if(p.profile)bundle['request.json']=obj({widthMm:d.widthMm,heightMm:d.heightMm,ppi:300,bleedMm:p.bleed})
-  const result=await buildAssemblyExport(d,scene.assets)
+  const result=await buildAssemblyExport(d,scene.assets,{textPreview})
   bundle['design.psd']=result.bytes
   bundle['input.png']=new Uint8Array(await (await imgToBlob(result.preview)).arrayBuffer())
   bundle['project.banjiang.json']=txt(await pack(scene))
-  bundle['preflight.json']=obj({...check,attachments:sources,export:result.receipt})
+  bundle['preflight.json']=obj({...withVisibility(check,result.originals),attachments:sources,export:result.receipt})
   bundle['geometry.svg']=txt(svg(d))
   return {bundle,expected:result.expected}
 }
-export async function deliver(scene:Project,p:Print){
+export async function deliver(scene:Project,p:Print,textPreview?:TextPreview){
   if(!isDesktop()&&p.profile)throw Error('CMYK 打样需要独立桌面版')
-  const {bundle,expected}=await makeOutput(scene,p)
+  const {bundle,expected}=await makeOutput(scene,p,textPreview)
   const entries=Object.entries(bundle)
   const index=obj(entries.map(([k,v])=>[k,v.byteLength]))
   const size=entries.reduce((n,[,v])=>n+v.length,4+index.length)

@@ -1,8 +1,8 @@
 # 一起改进版匠
 
-[查看现有任务](https://github.com/13111655587xl-jpg/banjiang/issues) · [开发环境](docs/development.md) · [复现脚本](scripts/reproduce.mjs)
+[查看现有任务](https://github.com/13111655587xl-jpg/banjiang/issues) · [当前合作方向](docs/collaboration.md) · [开发环境](docs/development.md) · [复现脚本](scripts/reproduce.mjs)
 
-**设计师和制版师**可以直接提 Issue。用公开卷纸示例把「12 卷装」改成「10 卷装」，隐藏或移动图案，检查文字、图层边缘和预检。哪一步需要回到 Photoshop 手工修，请注明系统、软件版本、预期和实际表现。用时未知就留空。只分享合成样例，不要上传客户文件或截图中的个人信息。
+**设计师和制版师**可以在[改稿试用帖 #4](https://github.com/13111655587xl-jpg/banjiang/issues/4) 反馈。用公开卷纸示例把「12 卷装」改成「10 卷装」，隐藏或移动图案，检查文字、图层边缘和预检。哪一步需要回到 Photoshop 手工修，请注明系统、软件版本、预期和实际表现。用时未知就留空。只分享合成样例，不要上传客户文件或截图中的个人信息。
 
 **开发者**请先看对应 Issue。可以留言说明想做的部分，避免重复投入。小改动可直接提 PR。中文和英文都欢迎。
 

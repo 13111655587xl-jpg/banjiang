@@ -10,7 +10,11 @@ import {attach,decorate,dedupe,difference,eligible,registerLayer,uid,type Candid
 import {motifs,ornament,type Motif} from './ornament'
 import {adoptPlan,cancel,generate,modelRatio,padProof,plan,proofScene,split,status,type Engine,type Job,type Status} from './engine'
 import {audit,blankPrint,deliver,fitType,layout300,pack,render,type Project} from './output'
+import {compareReceipt,checkRequest,type Revision} from './revision'
+import {captureText} from '../src/bj/textPreview'
+import {inspectOriginals} from '../src/bj/originalVisibility'
 import {Clock,Num,Pick,Preview,PrintPanel} from './tools'
+import {openCheck,revealDemo,RevealDialog,type RevealSession} from './RevealDialog'
 import './pilot.css'
 
 function fresh():Project{
@@ -21,6 +25,9 @@ const images='.png,.jpg,.jpeg,.webp'
 const tabs=['定方向','做细节','印前与导出']
 function App(){
  const [project,setProject]=useState(fresh), [candidate,setCandidate]=useState<Candidate>()
+ const [revision,review]=useState<Revision & {id:string;expected:string}>()
+ const verdict=revision?.id?checkRequest(revision,revision.id,revision.expected):undefined
+ const [inspection,inspect]=useState<RevealSession>()
  const [notice,tell]=useState('从包装需求开始，或导入一张已确认的包装正面。')
  const [step,go]=useState(0),[selected,select]=useState(''),[engine,choose]=useState<Engine>('codex')
  const [statusMap,ready]=useState<Partial<Record<Engine,Status>>>({})
@@ -36,9 +43,13 @@ function App(){
  const p=candidate??project,d=p.document,dir=project.direction
  const layer=d.layers.find(l=>l.id===selected)
  const generated=d.layers.filter(eligible)
- const check=useMemo(()=>audit(p,print),[p,print])
+ const {image,originals,textPreview}=useMemo(()=>{
+   if(!dir.layoutReady)return {image:null,originals:[],textPreview:undefined}
+   const {preview,layers}=render(p)
+   return {image:preview,originals:inspectOriginals(d,layers),textPreview:captureText(d,layers)}
+ },[p,dir.layoutReady])
+ const check=useMemo(()=>audit(p,print,originals),[p,print,originals])
  const selectedAsset=check.assets.find(a=>a.id===selected)
- const image=useMemo(()=>dir.layoutReady?render(p).preview:null,[p,dir.layoutReady])
  const metric=useMemo(()=>candidate&&proof&&image?difference(candidate,proof,image):null,[candidate,proof,image])
  const connected=statusMap[engine]?.configured
  const cloud=checked&&!!proof&&proof.width===d.width&&proof.height===d.height
@@ -65,6 +76,7 @@ function App(){
         doc.width!==old.width||doc.height!==old.height||doc.widthMm!==old.widthMm||doc.heightMm!==old.heightMm)
        settings(blankPrint)
      consent(false);backup(remember?project:undefined)
+     review(undefined)
      setProject({...next,document:doc});setCandidate(undefined);raw(undefined);exported(undefined)
    }catch(e){tell(str(e))}
  }
@@ -142,6 +154,7 @@ function App(){
  const checkCloud=<label className="consent"><input type="checkbox" checked={checked} onChange={e=>consent(e.target.checked)}/>已核对上传范围，图文已脱敏，保留品牌</label>
  const canEdit=!busy&&!candidate
  return <div className="app">
+   {inspection&&<RevealDialog session={inspection} close={()=>inspect(undefined)}/>}
    <header>
      <div className="mark">版</div><b>版匠</b><span>包装工作台</span>
      <nav>{tabs.map((name,i)=><button key={name} className={i===step?'on':''} disabled={!!busy||suggest||(i>0&&!dir.layoutReady)} onClick={()=>go(i)}>{i+1}　{name}</button>)}</nav>
@@ -196,6 +209,7 @@ function App(){
      {step>0&&image&&<section><small>{candidate?'待确认的合成':'当前合成'}{metric!==null?' · 非文字区误差 '+metric.toFixed(2):''}</small><Preview img={image} die={step===2?print.die:undefined}/></section>}
      {!proof&&step===0&&<article><span>01　/　包装正面</span><h1>先定方向，再做细节</h1><p>填写左侧需求生成方案，或从一张已有的包装正面开始。</p>
         <div className="row"><button disabled={!!busy} onClick={()=>local('读取示例',()=>demo('assembly-demo'))}>卷纸改稿示例</button><button disabled={!!busy} onClick={()=>local('读取示例',()=>demo('direction-demo'))}>花卉礼盒示例</button></div>
+        <button className="inspect-example" disabled={!!busy} onClick={()=>local('准备合成示例',async()=>inspect(await revealDemo()))}>试一试 · 拆层缺口</button>
         {restore&&<button disabled={!!busy} onClick={()=>local('恢复草稿',async()=>{
           const r=await loadDraft();if(!r)throw Error('未找到草稿')
           const assets=Object.fromEntries(await Promise.all(r.assets.map(async a=>[a.id,await makeAssemblyAsset(a.blob,a.name,a.source,a.id)])))
@@ -250,6 +264,7 @@ function App(){
       <button className="wide" onClick={()=>go(2)}>下一步 · 印前与导出</button>
      </>}
      {layer&&<><h3>{layer.name}</h3>
+       {layer.visible&&<button className="wide" onClick={()=>local('准备后景检查',async()=>inspect(openCheck(p,layer.id)))}>移开看后景</button>}
        {layer.splitSize&&selectedAsset&&<div>
          <p>请求 {layer.splitSize} · 原图 {selectedAsset.sourcePx.join(' × ')} px</p>
          {selectedAsset.minPpi!==null&&check.ppi!==null&&<p className={Math.min(selectedAsset.minPpi,check.ppi)<299.9?'warning':'ok'}>
@@ -268,14 +283,15 @@ function App(){
          <button className="wide" disabled={!connected||!cloud} onClick={()=>remote('single','生成单层',j=>generate(project,engine,j,layer))}>单独重做这一层{engine==='gemini'?' · 2K':''}</button></>}
          {layer.sourceRule!=='original'&&layer.role==='artwork'&&<details>
           <summary>本地绘制装饰 · SVG</summary>
-          <p>按当前图层位置与尺寸绘制，选择样式将替换这层。路径另存于 geometry.svg。</p>
+          <p>按当前图层位置与尺寸绘制，选择样式将替换这层并重置色相。路径另存于 geometry.svg。</p>
           <label>描边色<input type="color" value={lineColor} onChange={e=>ink(e.target.value)}/></label>
           <div className="row">{(Object.keys(motifs) as Motif[]).map(style=><button key={style} onClick={()=>local('绘制装饰',async()=>{
             change({...project,...await decorate(project,layer,style,lineColor)})
             tell('已加入独立装饰，随工程保存，不参与云端拆层。')
           })}>{motifs[style]}</button>)}</div>
          </details>}
-         {!ornament(layer)&&<Num label="色相 °" n={layer.hue||0} min={-180} max={180} on={hue=>patch({hue})}/>}
+         <Num label="色相 °" n={layer.hue||0} min={-180} max={180} on={hue=>patch({hue})}/>
+         {ornament(layer)&&<small>当前描边色 {ornament(layer)?.color} · PSD 和 SVG 共用</small>}
        </>}
        {layer.kind==='text'&&<>
         <textarea value={layer.text} rows={2} maxLength={1000} onChange={e=>patch({text:e.target.value})}/>
@@ -304,10 +320,35 @@ function App(){
        tell(fitted.changed.length?'已收小 '+fitted.changed.join('、')+' 的字号。请复核可读性和位置，可撤销。':'没有可自动收小的溢出文字，请复核字形和位置。')
      }}>收小超出文字框的字号</button>
      <button className="primary wide" disabled={!!check.blocks.length} onClick={()=>local('正在组装导出包',async()=>{
-       const result=await deliver(project,print);exported(result);tell('已导出可编辑 PSD 和校样资料 · '+result.path)
+       const result=await deliver(project,print,textPreview);exported(result);tell('已导出可编辑 PSD 和校样资料 · '+result.path)
      })}>导出分层 PSD {print.profile?'与 CMYK 校样':''}</button>
      {last&&isDesktop()&&<div className="row"><button onClick={()=>local('打开目录',()=>revealExport(last.path,false))}>显示文件</button><button onClick={()=>local('Photoshop 核验',async()=>{const r=await verifyPsd(last.path,last.expected);tell(r.structureVerified?'Photoshop 已核对图层结构，仍需目视检查。':r.message||r.error||r.status)})}>Photoshop 核验</button></div>}
      {check.blocks.map((s,i)=><p key={i} className="error">{s}</p>)}
+     <details className="revision">
+       <summary>和上版核对改动</summary>
+       <p>选同一工程上次导出的 preflight.json。仅在本机比对图层、画布和素材摘要，不含外部 PSD 编辑、字体替代及印前附件。</p>
+       <Pick label="选取上版预检单" accept=".json" onPick={file=>local('对照上版',async()=>{
+         review(undefined)
+         const changes=await compareReceipt(file,project)
+         review({...changes,id:'',expected:''})
+         tell('已完成本地对照。请核对改动是否符合订单。')
+       })}/>
+       {revision&&<div aria-live="polite">
+         <b>{revision.changes.length?'请核对以下改动':'所查字段未发现变化'}</b>
+         {!!revision.choices.length&&<label>本次只改哪一层文字（可选）
+           <select aria-label="本次只改哪一层文字" value={revision.id} onChange={e=>review({...revision,id:e.target.value,expected:''})}>
+             <option value="">查看全部改动</option>
+             {revision.choices.map(t=><option key={t.id} value={t.id}>{t.name}{revision.choices.some(c=>c.id!==t.id&&c.name===t.name)?' · '+t.id:''}</option>)}
+           </select>
+         </label>}
+         {revision.id&&<label>订单要求的完整新文字
+           <textarea aria-label="订单要求的完整新文字" rows={2} placeholder="含空格和换行" value={revision.expected} onChange={e=>review({...revision,expected:e.target.value})}/>
+         </label>}
+         {verdict&&<strong className={verdict.ok?'ok':'warning'}>{verdict.message}</strong>}
+         {revision.changes.map((line,i)=><p key={i} className={verdict&&verdict.allowed!==i?'check-line':''}>{line}</p>)}
+         <button onClick={()=>review(undefined)}>清除对照</button>
+       </div>}
+     </details>
      <PrintPanel value={print} on={x=>{settings(x);exported(undefined)}} notice={tell}/>
      <h3>待复核 · {check.warnings.length}</h3>
      {check.warnings.map((s,i)=><p key={i} className="warning">{s}</p>)}

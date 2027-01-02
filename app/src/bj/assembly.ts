@@ -2,6 +2,8 @@ import { buildTxt2, buildTySh } from './psdText'
 import { writePsd, type PsdNode } from './psd'
 import { composite, cropImg, createImg, fitInto, loadImg, resizeImg, trimTransparent, type Img, type Raster } from './imaging'
 import { ornament, paintOrnament } from './ornament'
+import { reconcileText, type TextPreview } from './textPreview'
+import { inspectOriginals } from './originalVisibility'
 import { shiftHue } from './localRepair'
 import { assemblyFonts, splitSizes, type AssemblyAsset, type AssemblyAssets, type AssemblyDocument, type AssemblyDirection, type AssemblyLayer, type ReferenceSize, type SplitSize } from './assemblyTypes'
 import type { PsdExpected } from './backend'
@@ -272,7 +274,7 @@ function shapeRaster(l: AssemblyLayer): Raster {
   else ctx.rect(0, 0, c.width, c.height)
   ctx.fill(); return cropCanvas(c, l.x, l.y)
 }
-export function renderAssembly(input: AssemblyDocument, assets: AssemblyAssets) {
+export function renderAssembly(input: AssemblyDocument, assets: AssemblyAssets, textPreview?: TextPreview) {
   const d = validateAssembly(input), bg = canvas(d.width, d.height), ctx = bg.getContext('2d')!
   ctx.fillStyle = d.background; ctx.fillRect(0, 0, d.width, d.height)
   const baseLayer: AssemblyLayer = { id: '__canvas', name: '00-画布底色', kind: 'shape', role: 'background', visible: true, x: 0, y: 0, width: d.width, height: d.height, shape: 'rect', fill: d.background }
@@ -285,8 +287,8 @@ export function renderAssembly(input: AssemblyDocument, assets: AssemblyAssets) 
       const error = validateAssemblyAsset(l, a); if (error && l.visible) issues.push(`「${l.name}」${error}`)
       if (l.sourceRule === 'original' && a.source.startsWith(GENERATED_SOURCE_PREFIX) && l.visible) issues.push(`「${l.name}」要求客户原素材，当前是生成图，请导入原素材`)
       raster = placeLayerImage(l, a.image)
-      if (l.hue) raster = shiftHue(raster, l.hue)
-    } else raster = l.kind === 'text' ? textRaster(l, d) : shapeRaster(l)
+      if (l.hue && !ornament(l)) raster = shiftHue(raster, l.hue)
+    } else raster = l.kind === 'text' ? reconcileText(d, l, textRaster(l, d), textPreview) : shapeRaster(l)
     layers.push({ layer: l, raster })
     if (l.kind === 'text' && l.visible && l.text?.trim() && !raster.rgba.some((_, i) => i % 4 === 3 && raster.rgba[i])) issues.push(`「${l.name}」文字在画布外，请调整坐标`)
   }
@@ -294,14 +296,14 @@ export function renderAssembly(input: AssemblyDocument, assets: AssemblyAssets) 
   return { preview, layers, issues }
 }
 export async function sha256(bytes: Uint8Array | Uint8ClampedArray) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new Uint8Array(bytes)))).map(x => x.toString(16).padStart(2, '0')).join('') }
-export async function buildAssemblyExport(input: AssemblyDocument, assets: AssemblyAssets, options?: { includeTxt2?: boolean }) {
+export async function buildAssemblyExport(input: AssemblyDocument, assets: AssemblyAssets, options?: { includeTxt2?: boolean; textPreview?: TextPreview }) {
   const d = validateAssembly(input)
   await document.fonts.ready
   for (const l of d.layers.filter(l => l.kind === 'text')) {
     const f = assemblyFonts.find(f => f.ps === l.font)!
     try { await document.fonts.load(`${f.weight} ${l.size}px "${f.family}"`, l.text || 'A') } catch { /* 缺少该本地字体时退回系统替代字体 */ }
   }
-  const rendered = renderAssembly(d, assets)
+  const rendered = renderAssembly(d, assets, options?.textPreview)
   if (rendered.issues.length) throw Error(rendered.issues.join('\n'))
   let textCount = 0, hiddenTextCount = 0
   const textContents: string[] = []
@@ -323,7 +325,8 @@ export async function buildAssemblyExport(input: AssemblyDocument, assets: Assem
   const expected: PsdExpected = { sha256: await sha256(bytes), width: d.width, height: d.height, artLayerCount: nodes.length, groupCount: 0, editableTextLayerCount: textCount, hiddenTextLayerCount: hiddenTextCount }
   const sources = await Promise.all(Object.values(assets).filter(a => d.layers.some(l => l.assetId === a.id)).map(async a => ({ id: a.id, name: a.name, source: a.source, width: a.image.width, height: a.image.height, sha256: await sha256(new Uint8Array(await a.blob.arrayBuffer())) })))
   const physical = d.widthMm && d.heightMm ? { widthMm: d.widthMm, heightMm: d.heightMm, target300DpiPx: [Math.round(d.widthMm / 25.4 * 300), Math.round(d.heightMm / 25.4 * 300)] } : undefined
-  return { bytes, preview: rendered.preview, expected, receipt: { schema: 'banjiang-assembly-export.v1', createdAt: new Date().toISOString(), document: d, expected, sources, physical, nonCommercialFonts, includesTxt2: Boolean(globalBlocks?.length), referenceVisible: false, photoshopVerification: 'not_run', limitations: ['按独立素材与布局组装，未宣称和参考逐像素一致。', '字体与半透明边缘、产品阴影和真实印刷条件需目视验收。'] } }
+  const originals = inspectOriginals(d, rendered.layers)
+  return { bytes, preview: rendered.preview, originals, expected, receipt: { schema: 'banjiang-assembly-export.v1', createdAt: new Date().toISOString(), document: d, expected, sources, physical, nonCommercialFonts, includesTxt2: Boolean(globalBlocks?.length), referenceVisible: false, photoshopVerification: 'not_run', limitations: ['按独立素材与布局组装，未宣称和参考逐像素一致。', '字体与半透明边缘、产品阴影和真实印刷条件需目视验收。'] } }
 }
 export async function loadAssemblyDemo(kind: 'assembly-demo' | 'direction-demo' = 'assembly-demo') {
   const root = './' + kind + '/', response = await fetch(root + 'scene.json'); if (!response.ok) throw Error('样例布局加载失败')
