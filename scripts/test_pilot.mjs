@@ -4,6 +4,7 @@ import {resolve,dirname,join} from 'node:path'
 import {fileURLToPath} from 'node:url'
 import {mkdirSync} from 'node:fs'
 import assert from 'node:assert/strict'
+import {checkPreflight} from './test_preflight.mjs'
 import {checkSplitSources} from './test_split_sources.mjs'
 
 const require=createRequire(new URL('../app/package.json', import.meta.url))
@@ -165,6 +166,7 @@ try {
    return {aspect,rejected}
  },modules)
  console.log('PASS 旧工程重开、抽纸与瓶贴净尺寸、边界与异常',tests)
+ await checkPreflight(page,modules)
  await checkSplitSources(page,modules,out)
  const overlap=await page.evaluate(async({assembly,imaging})=>{
    const A=await import(assembly),I=await import(imaging),C=await import('/compose.ts')

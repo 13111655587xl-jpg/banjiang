@@ -728,7 +728,7 @@ export function removeFlatBackground(img: Img): Img {
 	return trimTransparent(out)
 }
 
-export function trimTransparent(img: Img): Img {
+export function contentBox(img: Img): Box {
 	let minX = img.width, minY = img.height, maxX = -1, maxY = -1
 	for (let y = 0; y < img.height; y += 1) for (let x = 0; x < img.width; x += 1) if (img.data[(y * img.width + x) * 4 + 3] > 8) {
 		if (x < minX) minX = x
@@ -736,14 +736,23 @@ export function trimTransparent(img: Img): Img {
 		if (y < minY) minY = y
 		if (y > maxY) maxY = y
 	}
-	if (maxX < 0) return img
-	return cropImg(img, { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 })
+	if (maxX < 0) return { x: 0, y: 0, w: img.width, h: img.height }
+	return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 }
+}
+
+export function trimTransparent(img: Img): Img {
+	return cropImg(img, contentBox(img))
 }
 
 /** 把一张 RGBA 图按“完整放入”放到目标框中心 */
-export function fitInto(img: Img, box: Box): Raster {
+export function fitSize(img: Pick<Img, 'width' | 'height'>, box: Pick<Box, 'w' | 'h'>) {
 	const ratio = Math.min(box.w / img.width, box.h / img.height)
 	const width = Math.max(1, Math.round(img.width * ratio)); const height = Math.max(1, Math.round(img.height * ratio))
+	return { width, height }
+}
+
+export function fitInto(img: Img, box: Box): Raster {
+	const { width, height } = fitSize(img, box)
 	const resized = resizeImg(img, width, height)
 	return { left: Math.round(box.x + (box.w - width) / 2), top: Math.round(box.y + (box.h - height) / 2), width, height, rgba: resized.data }
 }

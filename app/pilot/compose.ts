@@ -64,7 +64,9 @@ export function attach(scene:Scene,id:string,asset:AssemblyAssets[string],splitS
   // Replacing an adopted split keeps its approved transform. An ordinary
   // replacement leaves split mode and uses the normal imported-image fit.
   const placement=splitSize ? {fit:'box' as const,...(wasSplit(old)?{}:{x:0,y:0,width:d.width,height:d.height})} : {fit:undefined}
-  const layers=d.layers.map(l=>l.id===id?{...l,...placement,splitSize,source:asset.source,assetId:asset.id}:l)
+  // A newly supplied original should start in its own colours, even in an older project.
+  const layers=d.layers.map(l=>l.id===id?{...l,...placement,splitSize,source:asset.source,assetId:asset.id,
+    hue:l.sourceRule==='original'?undefined:l.hue}:l)
   const assets={...scene.assets,[asset.id]:asset}
   if(old.assetId&&!layers.some(l=>l.assetId===old.assetId)) delete assets[old.assetId]
   return {document:validateAssembly({...d,layers}),assets}
