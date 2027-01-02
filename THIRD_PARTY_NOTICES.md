@@ -32,6 +32,7 @@ SOFTWARE.
 
 ## 工具与依赖
 
+- 独立检查 PSD、纸品规格与合成样例时，可选用 [psd-tools](https://github.com/psd-tools/psd-tools)（MIT）、[NumPy](https://github.com/numpy/numpy) 和 [Pillow](https://github.com/python-pillow/Pillow)。由使用者单独安装，不随工作台分发。
 - [npm 清单](app/package.json)、[Cargo 清单](app/src-tauri/Cargo.toml) 及各自锁文件列出前端与桌面依赖。[Python 依赖](specs/gemini-engine/requirements.txt) 用于可选模块及测试。发布二进制时请按实际打包内容核对和附上相应许可。
 - 仓库不分发字体、ICC、Photoshop、Codex CLI、模型权重或云端服务凭据。字体列表只用于排版适配，使用前须确认手中具体文件的许可和覆盖范围。
-- 两套公开示例是为本仓库生成的合成测试用例。示例中的文字、尺寸、图形均用于功能验证。
+- 公开示例是为本仓库生成的合成测试用例。示例中的文字、尺寸、图形均用于功能验证。

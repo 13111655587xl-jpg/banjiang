@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="920" height="352" viewBox="0 0 920 352" role="img" aria-labelledby="title desc">
+  <title id="title">移开看后景 · 100 × 100 px 合成对照</title>
+  <desc id="desc">上行为完整横带，下行为缺损横带。原位相同，隐藏方块后差异为 800 像素，右移后差异为 400 像素。虚线框标出缺口。</desc>
+  <defs>
+    <g id="base"><rect width="100" height="100" rx="5" fill="#fff" stroke="#d6dce2"/></g>
+    <g id="band"><path fill="#da5038" d="M10 40h80v20H10z"/></g>
+    <g id="broken"><path fill="#da5038" d="M10 40h20v20H10zM70 40h20v20H70z"/></g>
+    <g id="square"><path fill="#da5038" d="M30 30h40v40H30z"/></g>
+  </defs>
+  <rect width="920" height="352" rx="14" fill="#f5f7f9"/>
+  <g font-family="system-ui,sans-serif" font-size="17" fill="#192934" text-anchor="middle">
+    <g font-weight="600">
+      <text x="270" y="34">原位</text><text x="509" y="34">隐藏前景</text><text x="748" y="34">右移 20 px</text>
+    </g>
+    <text x="100" y="109">完整后景</text><text x="100" y="229">待查后景</text>
+    <g transform="translate(220 53)"><use href="#base"/><use href="#band"/><use href="#square"/></g>
+    <g transform="translate(459 53)"><use href="#base"/><use href="#band"/></g>
+    <g transform="translate(698 53)"><use href="#base"/><use href="#band"/><use href="#square" x="20"/></g>
+    <g transform="translate(220 173)"><use href="#base"/><use href="#broken"/><use href="#square"/></g>
+    <g transform="translate(459 173)"><use href="#base"/><use href="#broken"/><rect x="30" y="40" width="40" height="20" fill="#ffe8f4" stroke="#ae005f" stroke-dasharray="3 2"/></g>
+    <g transform="translate(698 173)"><use href="#base"/><use href="#broken"/><use href="#square" x="20"/><rect x="30" y="40" width="20" height="20" fill="#ffe8f4" stroke="#ae005f" stroke-dasharray="3 2"/></g>
+    <text x="100" y="317">差异像素</text>
+    <g font-weight="700" font-size="24">
+      <text x="270" y="318">0</text><text x="509" y="318" fill="#a80056">800</text><text x="748" y="318" fill="#a80056">400</text>
+    </g>
+  </g>
+</svg>
