@@ -1,3 +1,4 @@
+import {shiftHue} from './localRepair'
 import type {AssemblyLayer} from './assemblyTypes'
 
 // Only these local paths can become SVG. Never insert project-provided markup.
@@ -11,10 +12,19 @@ const paths:Record<Motif,string>={
   seal:'M1 34 A65 33 0 1 1 131 34 A65 33 0 1 1 1 34 Z M7 34 A59 30 0 1 1 125 34 A59 30 0 1 1 7 34 Z',
   left:cloud,right:cloud,
 }
+// Rotate one solid swatch before antialiasing, leaving the project's source intact.
+function strokeColor(color:string,hue=0){
+  if(!hue)return color
+  const rgb=parseInt(color.slice(1),16)
+  const rgba=new Uint8ClampedArray([rgb>>16,(rgb>>8)&255,rgb&255,255])
+  const shifted=shiftHue({left:0,top:0,width:1,height:1,rgba},hue).rgba
+  return '#'+Array.from(shifted.subarray(0,3),v=>v.toString(16).padStart(2,'0')).join('')
+}
+
 export function ornament(l:AssemblyLayer){
   if(l.kind!=='image'||l.sourceRule==='original'||l.role!=='artwork'||!l.assetId)return
   const m=/^本地矢量 v1 (frame|seal|left|right) (#[0-9a-fA-F]{6})$/.exec(l.source||'')
-  if(m)return {style:m[1] as Motif,color:m[2]}
+  if(m)return {style:m[1] as Motif,color:strokeColor(m[2],l.hue)}
 }
 export function vectorPath(l:AssemblyLayer){
   const item=ornament(l)
